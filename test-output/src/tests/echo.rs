@@ -85,6 +85,7 @@ macro_rules! assert_echo {
         let snapshot_name = snapshot_name(None, None, $project_name);
         insta::allow_duplicates! {
             assert_echo!(&snapshot_name, Some(Target::Erlang), None, $project_name);
+            assert_echo!(&snapshot_name, Some(Target::CLang), None, $project_name);
             assert_echo!(&snapshot_name, Some(Target::JavaScript), Some(Runtime::Bun), $project_name);
             assert_echo!(&snapshot_name, Some(Target::JavaScript), Some(Runtime::Deno), $project_name);
             assert_echo!(&snapshot_name, Some(Target::JavaScript), Some(Runtime::NodeJs), $project_name);
@@ -102,6 +103,9 @@ macro_rules! assert_echo {
             Target::Erlang => {
                 assert_echo!(&snapshot_name, Some($target), None, $project_name);
             }
+            Target::CLang => {
+                assert_echo!(&snapshot_name, Some($target), None, $project_name);
+            }
         }
     };
 
@@ -117,6 +121,7 @@ fn snapshot_name(target: Option<Target>, runtime: Option<Runtime>, suffix: &str)
     let show_target = |target: Target| match target {
         Target::Erlang => "erlang",
         Target::JavaScript => "javascript",
+        Target::CLang => "clang",
     };
     let show_runtime = |runtime: Runtime| match runtime {
         Runtime::NodeJs => "nodejs",
@@ -138,6 +143,7 @@ fn snapshot_name(target: Option<Target>, runtime: Option<Runtime>, suffix: &str)
 fn echo_bitarray() {
     assert_echo!(Target::JavaScript, "echo_bitarray");
     assert_echo!(Target::Erlang, "echo_bitarray");
+    assert_echo!(Target::CLang, "echo_bitarray");
 }
 
 #[test]
@@ -154,6 +160,7 @@ fn echo_charlist() {
 fn echo_custom_type() {
     assert_echo!(Target::Erlang, "echo_custom_type");
     assert_echo!(Target::JavaScript, "echo_custom_type");
+    assert_echo!(Target::CLang, "echo_custom_type");
 }
 
 #[test]
@@ -165,6 +172,7 @@ fn echo_dict() {
 fn echo_float() {
     assert_echo!(Target::Erlang, "echo_float");
     assert_echo!(Target::JavaScript, "echo_float");
+    assert_echo!(Target::CLang, "echo_float");
 }
 
 #[test]

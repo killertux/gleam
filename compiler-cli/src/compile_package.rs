@@ -33,6 +33,11 @@ pub fn command(options: CompilePackage) -> Result<()> {
                 .javascript_prelude
                 .ok_or_else(|| Error::JavaScriptPreludeRequired)?,
         },
+        Target::CLang => TargetCodegenConfiguration::CLang {
+            prelude_location: options
+                .clang_prelude
+                .ok_or_else(|| Error::JavaScriptPreludeRequired)?,
+        },
     };
 
     tracing::info!("Compiling package");

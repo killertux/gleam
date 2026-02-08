@@ -1,5 +1,6 @@
 use crate::analyse::{ModuleAnalyzerConstructor, TargetSupport};
 use crate::build::package_loader::CacheFiles;
+use crate::codegen::CLang;
 use crate::inline;
 use crate::io::files_with_extension;
 use crate::line_numbers::{self, LineNumbers};
@@ -366,6 +367,9 @@ where
             TargetCodegenConfiguration::Erlang { app_file } => {
                 self.perform_erlang_codegen(modules, app_file.as_ref())
             }
+            TargetCodegenConfiguration::CLang { prelude_location } => {
+                self.perform_clang_codegen(modules, prelude_location)
+            }
         }
     }
 
@@ -432,6 +436,27 @@ where
         };
 
         JavaScript::new(&self.out, typescript, prelude_location, &self.root).render(
+            &self.io,
+            modules,
+            self.stdlib_package(),
+        )?;
+
+        if self.copy_native_files {
+            self.copy_project_native_files(&self.out, &mut written)?;
+        } else {
+            tracing::debug!("skipping_native_file_copying");
+        }
+
+        Ok(())
+    }
+
+    fn perform_clang_codegen(
+        &mut self,
+        modules: &[Module],
+        prelude_location: &Utf8Path,
+    ) -> Result<(), Error> {
+        let mut written = HashSet::new();
+        CLang::new(&self.out, &self.root, prelude_location).render(
             &self.io,
             modules,
             self.stdlib_package(),

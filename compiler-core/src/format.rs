@@ -220,6 +220,7 @@ impl<'comments> Formatter<'comments> {
             None => document,
             Some(Target::Erlang) => docvec!["@target(erlang)", line(), document],
             Some(Target::JavaScript) => docvec!["@target(javascript)", line(), document],
+            Some(Target::CLang) => docvec!["@target(clang)", line(), document],
         };
 
         comments.to_doc().append(document.group())
@@ -852,6 +853,7 @@ impl<'comments> Formatter<'comments> {
             documentation: _,
             external_erlang,
             external_javascript,
+            external_clang,
             implementations: _,
             purity: _,
         } = function;
@@ -861,6 +863,7 @@ impl<'comments> Formatter<'comments> {
             .set_internal(*publicity)
             .set_external_erlang(external_erlang)
             .set_external_javascript(external_javascript)
+            .set_external_clang(external_clang)
             .to_doc();
 
         // Fn name and args
@@ -1859,6 +1862,7 @@ impl<'comments> Formatter<'comments> {
             typed_parameters: _,
             external_erlang,
             external_javascript,
+            external_clang,
         } = type_;
 
         let _ = self.pop_empty_lines(location.end);
@@ -1868,6 +1872,7 @@ impl<'comments> Formatter<'comments> {
             .set_internal(*publicity)
             .set_external_erlang(external_erlang)
             .set_external_javascript(external_javascript)
+            .set_external_clang(external_clang)
             .to_doc();
 
         let doc = attributes
@@ -3598,6 +3603,7 @@ fn constant_call_arg_formatting<A, B>(
 struct AttributesPrinter<'a> {
     external_erlang: &'a Option<(EcoString, EcoString, SrcSpan)>,
     external_javascript: &'a Option<(EcoString, EcoString, SrcSpan)>,
+    external_clang: &'a Option<(EcoString, EcoString, SrcSpan)>,
     deprecation: &'a Deprecation,
     internal: bool,
 }
@@ -3607,6 +3613,7 @@ impl<'a> AttributesPrinter<'a> {
         Self {
             external_erlang: &None,
             external_javascript: &None,
+            external_clang: &None,
             deprecation: &Deprecation::NotDeprecated,
             internal: false,
         }
@@ -3625,6 +3632,14 @@ impl<'a> AttributesPrinter<'a> {
         external: &'a Option<(EcoString, EcoString, SrcSpan)>,
     ) -> Self {
         self.external_javascript = external;
+        self
+    }
+
+    pub fn set_external_clang(
+        mut self,
+        external: &'a Option<(EcoString, EcoString, SrcSpan)>,
+    ) -> Self {
+        self.external_clang = external;
         self
     }
 
@@ -3655,6 +3670,10 @@ impl<'a> Documentable<'a> for AttributesPrinter<'a> {
 
         if let Some((m, f, _)) = self.external_javascript {
             attributes.push(docvec!["@external(javascript, \"", m, "\", \"", f, "\")"])
+        };
+
+        if let Some((m, f, _)) = self.external_clang {
+            attributes.push(docvec!["@external(clang, \"", m, "\", \"", f, "\")"])
         };
 
         // @internal attribute

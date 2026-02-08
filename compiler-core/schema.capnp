@@ -188,8 +188,10 @@ struct Implementations {
   gleam @0 :Bool;
   usesErlangExternals @1 :Bool;
   usesJavascriptExternals @2 :Bool;
-  canRunOnErlang @3 :Bool;
-  canRunOnJavascript @4 :Bool;
+  usesClangExternals @3 :Bool;
+  canRunOnErlang @4 :Bool;
+  canRunOnJavascript @5 :Bool;
+  canRunOnClang @6 :Bool;
 }
 
 struct ValueConstructorVariant {
@@ -213,6 +215,7 @@ struct ValueConstructorVariant {
       implementations @18 :Implementations;
       externalErlang @20 :Option(External);
       externalJavascript @21 :Option(External);
+      externalClang @24 :Option(External);
       purity @23 :Purity;
     }
 

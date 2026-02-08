@@ -63,6 +63,7 @@ pub mod analyse;
 pub mod ast;
 pub mod bit_array;
 pub mod build;
+pub mod clang;
 pub mod codegen;
 pub mod config;
 pub mod dependency;

@@ -392,6 +392,14 @@ pub struct CompilePackage {
     #[arg(verbatim_doc_comment, long = "javascript-prelude")]
     javascript_prelude: Option<Utf8PathBuf>,
 
+    /// The location of the Clang prelude header, relative to the `out`
+    /// directory.
+    ///
+    /// Required when compiling to CLang.
+    ///
+    #[arg(verbatim_doc_comment, long = "clang-prelude")]
+    clang_prelude: Option<Utf8PathBuf>,
+
     /// Skip Erlang to BEAM bytecode compilation if given
     #[arg(long = "no-beam")]
     skip_beam_compilation: bool,

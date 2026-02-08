@@ -297,6 +297,9 @@ file_names.iter().map(|x| x.as_str()).join(", "))]
     #[error("The --javascript-prelude flag must be given when compiling to JavaScript")]
     JavaScriptPreludeRequired,
 
+    #[error("The --clang-prelude flag must be given when compiling to Clang")]
+    ClangPreludeRequired,
+
     #[error("The modules {unfinished:?} contain todo expressions and so cannot be published")]
     CannotPublishTodo { unfinished: Vec<EcoString> },
 
@@ -3502,6 +3505,7 @@ and there is no implementation for the {} target.\n",
                             match current_target {
                                 Target::Erlang => "Erlang",
                                 Target::JavaScript => "JavaScript",
+                                Target::CLang => "CLang",
                             }
                         );
                         let hint = wrap("Did you mean to build for a different target?");
@@ -3530,6 +3534,7 @@ and there is no implementation for the {} target.\n",
                         let target = match target {
                             Target::Erlang => "Erlang",
                             Target::JavaScript => "JavaScript",
+                            Target::CLang => "Clang",
                         };
                         let text = wrap_format!(
                             "The `{name}` function is public but doesn't have an \
@@ -4556,6 +4561,10 @@ satisfying {required_version} but you are using v{gleam_version}.",
                         "You can not set a runtime for Erlang. Did you mean to target JavaScript?"
                             .into(),
                     ),
+                    Target::CLang => Some(
+                        "You can not set a runtime for Clang. Did you mean to target JavaScript?"
+                            .into(),
+                    ),
                 };
 
                 vec![Diagnostic {
@@ -4578,6 +4587,15 @@ satisfying {required_version} but you are using v{gleam_version}.",
                 location: None,
                 hint: None,
             }],
+
+            Error::ClangPreludeRequired => vec![Diagnostic {
+                title: "Clang prelude required".into(),
+                text: "The --clang-prelude flag must be given when compiling to Clang.".into(),
+                level: Level::Error,
+                location: None,
+                hint: None,
+            }],
+
             Error::CorruptManifest => vec![Diagnostic {
                 title: "Corrupt manifest.toml".into(),
                 text: "The `manifest.toml` file is corrupt.".into(),

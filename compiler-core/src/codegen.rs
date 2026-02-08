@@ -3,6 +3,7 @@ use crate::{
     build::{
         ErlangAppCodegenConfiguration, Module, module_erlang_name, package_compiler::StdlibPackage,
     },
+    clang,
     config::PackageConfig,
     erlang,
     io::FileSystemWriter,
@@ -270,5 +271,74 @@ impl<'a> JavaScript<'a> {
         });
         tracing::debug!(name = ?js_name, "Generated js module");
         writer.write(&path, &output)
+    }
+}
+
+#[derive(Debug)]
+pub struct CLang<'a> {
+    output_directory: &'a Utf8Path,
+    project_root: &'a Utf8Path,
+    prelude_location: &'a Utf8Path,
+}
+
+impl<'a> CLang<'a> {
+    pub fn new(
+        output_directory: &'a Utf8Path,
+        project_root: &'a Utf8Path,
+        prelude_location: &'a Utf8Path,
+    ) -> Self {
+        Self {
+            output_directory,
+            project_root,
+            prelude_location,
+        }
+    }
+
+    pub fn render(
+        &self,
+        writer: &impl FileSystemWriter,
+        modules: &[Module],
+        stdlib_package: StdlibPackage,
+    ) -> Result<()> {
+        for module in modules {
+            self.module(writer, module, stdlib_package)?
+        }
+
+        let rexport = format!("#include \"{}\"\n", self.prelude_location);
+        let prelude_path = &self.output_directory.join("prelude.h");
+
+        // watchers and HMR build tools
+        if !writer.exists(prelude_path) {
+            writer.write(prelude_path, &rexport)?;
+        }
+
+        Ok(())
+    }
+
+    fn module(
+        &self,
+        writer: &impl FileSystemWriter,
+        module: &Module,
+        stdlib_package: StdlibPackage,
+    ) -> Result<()> {
+        let name_h = format!("{}.h", module.name);
+        let path_h = self.output_directory.join(&name_h);
+
+        let line_numbers = LineNumbers::new(&module.code);
+        let (output_h, output_c) = clang::module(clang::ModuleConfig {
+            module: &module.ast,
+            line_numbers: &line_numbers,
+            path: &module.input_path,
+            project_root: self.project_root,
+            src: &module.code,
+            stdlib_package,
+        });
+        tracing::debug!(name = ?name_h, "Generated header file for module");
+        writer.write(&path_h, &output_h)?;
+
+        let name_c = format!("{}.c", module.name);
+        let path_c = self.output_directory.join(&name_c);
+        tracing::debug!(name = ?name_c, "Generated implementation file for module");
+        writer.write(&path_c, &output_c)
     }
 }

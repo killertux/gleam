@@ -125,18 +125,22 @@ struct Attributes {
     deprecated: Deprecation,
     external_erlang: Option<(EcoString, EcoString, SrcSpan)>,
     external_javascript: Option<(EcoString, EcoString, SrcSpan)>,
+    external_clang: Option<(EcoString, EcoString, SrcSpan)>,
     internal: InternalAttribute,
 }
 
 impl Attributes {
     fn has_function_only(&self) -> bool {
-        self.external_erlang.is_some() || self.external_javascript.is_some()
+        self.external_erlang.is_some()
+            || self.external_javascript.is_some()
+            || self.external_clang.is_some()
     }
 
     fn has_external_for(&self, target: Target) -> bool {
         match target {
             Target::Erlang => self.external_erlang.is_some(),
             Target::JavaScript => self.external_javascript.is_some(),
+            Target::CLang => self.external_clang.is_some(),
         }
     }
 
@@ -144,6 +148,7 @@ impl Attributes {
         match target {
             Target::Erlang => self.external_erlang = ext,
             Target::JavaScript => self.external_javascript = ext,
+            Target::CLang => self.external_clang = ext,
         }
     }
 }
@@ -2209,12 +2214,15 @@ where
             deprecation: std::mem::take(&mut attributes.deprecated),
             external_erlang: attributes.external_erlang.take(),
             external_javascript: attributes.external_javascript.take(),
+            external_clang: attributes.external_clang.take(),
             implementations: Implementations {
                 gleam: true,
                 can_run_on_erlang: true,
                 can_run_on_javascript: true,
+                can_run_on_clang: true,
                 uses_erlang_externals: false,
                 uses_javascript_externals: false,
+                uses_clang_externals: false,
             },
             purity: Purity::Pure,
         })))
@@ -2592,6 +2600,7 @@ where
             deprecation: std::mem::take(&mut attributes.deprecated),
             external_erlang: std::mem::take(&mut attributes.external_erlang),
             external_javascript: std::mem::take(&mut attributes.external_javascript),
+            external_clang: std::mem::take(&mut attributes.external_clang),
         })))
     }
 
@@ -3107,8 +3116,10 @@ where
                         gleam: true,
                         can_run_on_erlang: true,
                         can_run_on_javascript: true,
+                        can_run_on_clang: true,
                         uses_erlang_externals: false,
                         uses_javascript_externals: false,
+                        uses_clang_externals: false,
                     },
                 })))
             }
@@ -4194,6 +4205,7 @@ functions are declared separately from types.";
         };
         if let Token::Name { name } = t {
             match name.as_str() {
+                "clang" => Ok(Target::CLang),
                 "javascript" => Ok(Target::JavaScript),
                 "erlang" => Ok(Target::Erlang),
                 "js" => {
@@ -4516,6 +4528,7 @@ functions are declared separately from types.";
         let target = match name.as_str() {
             "erlang" => Target::Erlang,
             "javascript" => Target::JavaScript,
+            "clang" => Target::CLang,
             _ => return parse_error(ParseErrorType::UnknownTarget, SrcSpan::new(start, end)),
         };
 
