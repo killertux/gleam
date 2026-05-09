@@ -138,6 +138,9 @@ impl Attributes {
         match target {
             Target::Erlang => self.external_erlang.is_some(),
             Target::JavaScript => self.external_javascript.is_some(),
+            // TODO(target-c): track external_c on Attributes once the parser
+            // recognises @external(c, ...).
+            Target::C => false,
         }
     }
 
@@ -145,6 +148,10 @@ impl Attributes {
         match target {
             Target::Erlang => self.external_erlang = ext,
             Target::JavaScript => self.external_javascript = ext,
+            Target::C => {
+                // TODO(target-c): wire @external(c, ...) once parser supports it.
+                let _ = ext;
+            }
         }
     }
 }

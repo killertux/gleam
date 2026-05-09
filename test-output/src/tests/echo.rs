@@ -112,6 +112,10 @@ macro_rules! assert_echo {
             Target::Erlang => {
                 assert_echo!(&snapshot_name, Some($target), None, $project_name);
             }
+            Target::C => {
+                // TODO(target-c): exercise the C target in echo tests once the
+                // backend produces runnable binaries.
+            }
         }
     };
 
@@ -127,6 +131,7 @@ fn snapshot_name(target: Option<Target>, runtime: Option<Runtime>, suffix: &str)
     let show_target = |target: Target| match target {
         Target::Erlang => "erlang",
         Target::JavaScript => "javascript",
+        Target::C => "c",
     };
     let show_runtime = |runtime: Runtime| match runtime {
         Runtime::NodeJs => "nodejs",

@@ -184,6 +184,9 @@ fn do_compile_package(project: Project, target: Target) -> Result<(), Error> {
             emit_source_maps: false,
             prelude_location: Utf8PathBuf::from("./gleam_prelude.mjs"),
         },
+        Target::C => TargetCodegenConfiguration::C {
+            prelude_location: Utf8PathBuf::from("./prelude.h"),
+        },
     };
 
     tracing::info!("Compiling package");

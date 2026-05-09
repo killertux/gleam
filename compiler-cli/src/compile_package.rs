@@ -35,6 +35,9 @@ pub fn command(options: CompilePackage) -> Result<()> {
                 .javascript_prelude
                 .ok_or_else(|| Error::JavaScriptPreludeRequired)?,
         },
+        Target::C => TargetCodegenConfiguration::C {
+            prelude_location: camino::Utf8PathBuf::from("prelude.h"),
+        },
     };
 
     tracing::info!("Compiling package");

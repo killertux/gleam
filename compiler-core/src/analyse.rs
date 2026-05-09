@@ -1761,6 +1761,11 @@ fn target_function_implementation<'a>(
     match target {
         Target::Erlang => external_erlang,
         Target::JavaScript => external_javascript,
+        // TODO(target-c): plumb external_c through analysis.
+        Target::C => {
+            const NONE: Option<(EcoString, EcoString, SrcSpan)> = None;
+            &NONE
+        }
     }
 }
 

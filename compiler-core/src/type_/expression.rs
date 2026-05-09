@@ -167,6 +167,9 @@ impl FunctionDefinition {
         match target {
             Target::Erlang => self.has_erlang_external,
             Target::JavaScript => self.has_javascript_external,
+            // TODO(target-c): track has_c_external once the parser recognises
+            // @external(c, ...).
+            Target::C => false,
         }
     }
 }
@@ -238,6 +241,8 @@ impl Implementations {
             || match target {
                 Target::Erlang => self.can_run_on_erlang,
                 Target::JavaScript => self.can_run_on_javascript,
+                // TODO(target-c): track can_run_on_c once C externals exist.
+                Target::C => false,
             }
     }
 }
@@ -323,6 +328,8 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         let uses_externals = match environment.target {
             Target::Erlang => implementations.uses_erlang_externals,
             Target::JavaScript => implementations.uses_javascript_externals,
+            // TODO(target-c): track uses_c_externals once C externals exist.
+            Target::C => false,
         };
 
         let purity = if is_trusted_pure_module(environment) {

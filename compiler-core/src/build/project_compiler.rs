@@ -592,6 +592,9 @@ where
             .build_directory_for_target(self.mode(), self.target());
         let mode = if is_root { self.mode() } else { Mode::Prod };
         let target = match self.target() {
+            Target::C => super::TargetCodegenConfiguration::C {
+                prelude_location: Utf8PathBuf::from("prelude.h"),
+            },
             Target::Erlang => {
                 let package_name_overrides = self
                     .packages

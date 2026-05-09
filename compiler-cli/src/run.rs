@@ -153,6 +153,12 @@ pub fn setup(
                 run_javascript_bun_command(paths, &main_function.package, &module, arguments)
             }
         },
+        // TODO(target-c): launch the compiled native binary once the C
+        // codegen and `cc` invocation land.
+        Target::C => Err(Error::ShellProgramNotFound {
+            program: "the gleam C target is not yet implemented".into(),
+            os: gleam_core::error::OS::Other,
+        }),
     }
 }
 
