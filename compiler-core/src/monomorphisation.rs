@@ -434,6 +434,59 @@ fn types_structurally_equal(a: &Type, b: &Type) -> bool {
     }
 }
 
+/// Walk a `Type` tree and add every user-defined `Type::Named`
+/// instantiation it touches to `sink`, keyed by mangled
+/// [`MonoTypeId`] name. Prelude types (`Int`, `List`, `Result`, …)
+/// are not user-defined and are skipped at the top level, but their
+/// type arguments are still walked: `List(MyType)` records `MyType`
+/// once.
+///
+/// This is the type-side counterpart of [`walk_expr`]'s call
+/// discovery: at each function instantiation the worklist driver
+/// substitutes the schema with the concrete `type_args`, then asks
+/// this function to harvest every named-type instantiation reachable
+/// through the function's signature so codegen can emit the
+/// corresponding C struct definitions.
+fn collect_named_types(t: &Arc<Type>, sink: &mut HashSet<EcoString>) {
+    let resolved = resolve_links(t);
+    match resolved.as_ref() {
+        Type::Named {
+            module,
+            name,
+            arguments,
+            ..
+        } => {
+            if !is_prelude_module(module) {
+                let id = MonoTypeId {
+                    module: module.clone(),
+                    name: name.clone(),
+                    type_args: arguments.clone(),
+                };
+                let _ = sink.insert(id.mangled_name());
+            }
+            for argument in arguments {
+                collect_named_types(argument, sink);
+            }
+        }
+        Type::Fn { arguments, return_ } => {
+            for argument in arguments {
+                collect_named_types(argument, sink);
+            }
+            collect_named_types(return_, sink);
+        }
+        Type::Tuple { elements } => {
+            for element in elements {
+                collect_named_types(element, sink);
+            }
+        }
+        Type::Var { .. } => {}
+    }
+}
+
+fn is_prelude_module(module: &str) -> bool {
+    module == "gleam"
+}
+
 fn resolve_links(t: &Type) -> Arc<Type> {
     match t {
         Type::Var { type_: v } => {
@@ -623,17 +676,52 @@ impl<'a> Monomorphiser<'a> {
             let substitutions = build_substitutions(function, &id.type_args);
 
             // Walk the body to discover further instantiations.
-            // We collect into a Vec first to avoid borrow-checker
-            // friction with `self.enqueue` mutating `self.queue`
-            // while the closure also borrows self.
+            // The visit callback receives the callee identity + the
+            // concrete `Fn` type at the use site; we derive the
+            // ordered type args against the schema by looking up
+            // the callee in `self.table` (so this only resolves
+            // for in-package callees). Cross-package callees flow
+            // through `None` and never enqueue — see the AGENTS.md
+            // cross-package-lookup TODO for the underlying gap.
             let mut discovered: Vec<MonoFunctionId> = Vec::new();
             for statement in &function.body {
-                walk_statement(statement, &substitutions, &mut |_subs, callee_id| {
-                    discovered.push(callee_id);
-                });
+                walk_statement(
+                    statement,
+                    &substitutions,
+                    &mut |_subs, module, name, concrete_fn| {
+                        if let Some(type_args) =
+                            derive_type_args_for_callee(module, name, concrete_fn, self.table)
+                        {
+                            discovered.push(MonoFunctionId {
+                                module: module.clone(),
+                                name: name.clone(),
+                                type_args,
+                            });
+                        }
+                    },
+                );
             }
             for callee_id in discovered {
                 self.enqueue(callee_id);
+            }
+
+            // Harvest user-defined type instantiations from this
+            // function's substituted signature so codegen emits each
+            // distinct `(type, type_args)` pair. Body-internal types
+            // (let-bound locals, expression types) are walked through
+            // `collect_types_in_statement`.
+            for argument in &function.arguments {
+                let concrete = substitute_type(&argument.type_, &substitutions);
+                collect_named_types(&concrete, &mut self.program.types);
+            }
+            let return_concrete = substitute_type(&function.return_type, &substitutions);
+            collect_named_types(&return_concrete, &mut self.program.types);
+            for statement in &function.body {
+                collect_types_in_statement(
+                    statement,
+                    &substitutions,
+                    &mut self.program.types,
+                );
             }
 
             let _ = self.program.functions.insert(
@@ -654,7 +742,7 @@ impl<'a> Monomorphiser<'a> {
 /// substitution map. The schema's generic ids appear in the order
 /// the type checker assigned them; we collect them deterministically
 /// by walking arguments left-to-right then the return type.
-fn build_substitutions(
+pub fn build_substitutions(
     function: &TypedFunction,
     type_args: &[Arc<Type>],
 ) -> Substitutions {
@@ -714,10 +802,160 @@ fn collect_generic_ids(t: &Type, out: &mut Vec<u64>, seen: &mut HashSet<u64>) {
 // test are implemented. Other variants are TODOs.
 // ---------------------------------------------------------------------------
 
+/// Type-side counterpart of [`walk_statement`]. Records every named-
+/// type instantiation reached through this statement's expressions
+/// into `sink`. Substitutions are applied so generic schemas yield
+/// concrete instantiation ids.
+fn collect_types_in_statement(
+    statement: &TypedStatement,
+    subs: &Substitutions,
+    sink: &mut HashSet<EcoString>,
+) {
+    use crate::ast::Statement;
+    match statement {
+        Statement::Expression(expr) => collect_types_in_expr(expr, subs, sink),
+        Statement::Assignment(assignment) => {
+            collect_types_in_expr(&assignment.value, subs, sink);
+        }
+        Statement::Use(_) => {}
+        Statement::Assert(assertion) => {
+            collect_types_in_expr(&assertion.value, subs, sink);
+        }
+    }
+}
+
+/// Walk a `TypedExpr` tree, harvesting every named-type instantiation
+/// touched by an expression's `type_()` after substitution. Mirrors
+/// [`walk_expr`]'s structure so coverage stays in lockstep with call
+/// discovery.
+fn collect_types_in_expr(
+    expr: &TypedExpr,
+    subs: &Substitutions,
+    sink: &mut HashSet<EcoString>,
+) {
+    let resolved = substitute_type(&expr.type_(), subs);
+    collect_named_types(&resolved, sink);
+    match expr {
+        TypedExpr::Int { .. }
+        | TypedExpr::Float { .. }
+        | TypedExpr::String { .. }
+        | TypedExpr::Todo { .. }
+        | TypedExpr::Panic { .. }
+        | TypedExpr::Invalid { .. }
+        | TypedExpr::Var { .. }
+        | TypedExpr::ModuleSelect { .. } => {}
+
+        TypedExpr::Block { statements, .. } => {
+            for statement in statements {
+                collect_types_in_statement(statement, subs, sink);
+            }
+        }
+        TypedExpr::Call { fun, arguments, .. } => {
+            collect_types_in_expr(fun, subs, sink);
+            for argument in arguments {
+                collect_types_in_expr(&argument.value, subs, sink);
+            }
+        }
+        TypedExpr::Fn { body, .. } => {
+            for statement in body {
+                collect_types_in_statement(statement, subs, sink);
+            }
+        }
+        TypedExpr::List { elements, tail, .. } => {
+            for element in elements {
+                collect_types_in_expr(element, subs, sink);
+            }
+            if let Some(tail) = tail {
+                collect_types_in_expr(tail, subs, sink);
+            }
+        }
+        TypedExpr::Tuple { elements, .. } => {
+            for element in elements {
+                collect_types_in_expr(element, subs, sink);
+            }
+        }
+        TypedExpr::TupleIndex { tuple, .. } => {
+            collect_types_in_expr(tuple, subs, sink);
+        }
+        TypedExpr::BinOp { left, right, .. } => {
+            collect_types_in_expr(left, subs, sink);
+            collect_types_in_expr(right, subs, sink);
+        }
+        TypedExpr::Case { subjects, clauses, .. } => {
+            for subject in subjects {
+                collect_types_in_expr(subject, subs, sink);
+            }
+            for clause in clauses {
+                collect_types_in_expr(&clause.then, subs, sink);
+            }
+        }
+        TypedExpr::RecordAccess { record, .. }
+        | TypedExpr::PositionalAccess { record, .. } => {
+            collect_types_in_expr(record, subs, sink);
+        }
+        TypedExpr::NegateBool { value, .. } | TypedExpr::NegateInt { value, .. } => {
+            collect_types_in_expr(value, subs, sink);
+        }
+        TypedExpr::Echo { expression, message, .. } => {
+            if let Some(expression) = expression {
+                collect_types_in_expr(expression, subs, sink);
+            }
+            if let Some(message) = message {
+                collect_types_in_expr(message, subs, sink);
+            }
+        }
+        TypedExpr::Pipeline {
+            first_value,
+            assignments,
+            finally,
+            ..
+        } => {
+            collect_types_in_expr(&first_value.value, subs, sink);
+            for (assignment, _kind) in assignments {
+                collect_types_in_expr(&assignment.value, subs, sink);
+            }
+            collect_types_in_expr(finally, subs, sink);
+        }
+        TypedExpr::BitArray { segments, .. } => {
+            for segment in segments {
+                collect_types_in_expr(&segment.value, subs, sink);
+                for option in &segment.options {
+                    if let crate::ast::BitArrayOption::Size { value, .. } = option {
+                        collect_types_in_expr(value, subs, sink);
+                    }
+                }
+            }
+        }
+        TypedExpr::RecordUpdate {
+            record_assignment,
+            constructor,
+            arguments,
+            ..
+        } => {
+            if let Some(assignment) = record_assignment {
+                collect_types_in_expr(&assignment.value, subs, sink);
+            }
+            collect_types_in_expr(constructor, subs, sink);
+            for argument in arguments {
+                collect_types_in_expr(&argument.value, subs, sink);
+            }
+        }
+    }
+}
+
+/// Type alias for the callback used to report a discovered call site
+/// during traversal. Arguments are: the active substitutions, the
+/// callee's module + label, and the concrete `Fn(_) -> _` type at
+/// the use site (already substituted). The caller is responsible
+/// for turning that into a `MonoFunctionId` via
+/// `derive_type_args_for_callee` — pulled out of `walk_expr` so the
+/// driver (which holds the function table) can do the lookup.
+type VisitCall<'cb> = dyn FnMut(&Substitutions, &EcoString, &EcoString, &Type) + 'cb;
+
 fn walk_statement(
     statement: &TypedStatement,
     subs: &Substitutions,
-    visit_call: &mut dyn FnMut(&Substitutions, MonoFunctionId),
+    visit_call: &mut VisitCall<'_>,
 ) {
     use crate::ast::Statement;
     match statement {
@@ -739,7 +977,7 @@ fn walk_statement(
 fn walk_expr(
     expr: &TypedExpr,
     subs: &Substitutions,
-    visit_call: &mut dyn FnMut(&Substitutions, MonoFunctionId),
+    visit_call: &mut VisitCall<'_>,
 ) {
     match expr {
         TypedExpr::Int { .. }
@@ -756,14 +994,18 @@ fn walk_expr(
         }
 
         TypedExpr::Var { constructor, name, .. } => {
-            // A bare reference to a polymorphic function (e.g. passing
-            // it as a value) also needs an instantiation. We can read
-            // the substitution off the post-inference constructor
-            // type, but locating the *schema* requires knowing the
-            // declaring module — left to the caller's table for now.
-            let _ = (constructor, name);
-            // TODO(target-c): handle higher-order references that
-            // capture a generic function value.
+            // A bare reference to a module-level function (`let f =
+            // my_fn`, `apply(my_fn, …)`) escapes its call position
+            // and still needs an instantiation. Same-module refs
+            // resolve under the empty module name (see
+            // `direct_callee`) so the worklist driver can match the
+            // table entry the convenience entry point sets up.
+            if let crate::type_::ValueConstructorVariant::ModuleFn { module, .. } =
+                &constructor.variant
+            {
+                let concrete = substitute_type(&constructor.type_, subs);
+                visit_call(subs, module, name, &concrete);
+            }
         }
 
         TypedExpr::Call { fun, arguments, .. } => {
@@ -771,18 +1013,7 @@ fn walk_expr(
             if let Some((callee_module, callee_name)) = direct_callee(fun) {
                 let concrete_fn = fun.type_();
                 let concrete_after_subs = substitute_type(&concrete_fn, subs);
-                if let Some(type_args) =
-                    derive_type_args_for_callee(&callee_module, &callee_name, &concrete_after_subs)
-                {
-                    visit_call(
-                        subs,
-                        MonoFunctionId {
-                            module: callee_module,
-                            name: callee_name,
-                            type_args,
-                        },
-                    );
-                }
+                visit_call(subs, &callee_module, &callee_name, &concrete_after_subs);
             }
             walk_expr(fun, subs, visit_call);
             for argument in arguments {
@@ -853,13 +1084,60 @@ fn walk_expr(
             }
         }
 
-        // TODO(target-c): traverse the rest of the variants. Until
-        // these are added, programs using them will not have their
-        // nested generic calls discovered.
-        TypedExpr::Pipeline { .. }
-        | TypedExpr::ModuleSelect { .. }
-        | TypedExpr::BitArray { .. }
-        | TypedExpr::RecordUpdate { .. } => {}
+        TypedExpr::Pipeline {
+            first_value,
+            assignments,
+            finally,
+            ..
+        } => {
+            walk_expr(&first_value.value, subs, visit_call);
+            for (assignment, _kind) in assignments {
+                walk_expr(&assignment.value, subs, visit_call);
+            }
+            walk_expr(finally, subs, visit_call);
+        }
+
+        TypedExpr::BitArray { segments, .. } => {
+            for segment in segments {
+                walk_expr(&segment.value, subs, visit_call);
+                for option in &segment.options {
+                    if let crate::ast::BitArrayOption::Size { value, .. } = option {
+                        walk_expr(value, subs, visit_call);
+                    }
+                }
+            }
+        }
+
+        TypedExpr::RecordUpdate {
+            record_assignment,
+            constructor,
+            arguments,
+            ..
+        } => {
+            if let Some(assignment) = record_assignment {
+                walk_expr(&assignment.value, subs, visit_call);
+            }
+            walk_expr(constructor, subs, visit_call);
+            for argument in arguments {
+                walk_expr(&argument.value, subs, visit_call);
+            }
+        }
+
+        // ModuleSelect outside a Call position is a higher-order
+        // reference (`let f = other_module.thing`). Enqueue an
+        // instantiation under the resolved module + label so the
+        // worklist picks up its body. Direct-call uses are still
+        // handled by the `Call` arm; the deduping `seen` set keeps
+        // double-handling cheap.
+        TypedExpr::ModuleSelect {
+            module_name,
+            label,
+            type_,
+            ..
+        } => {
+            let concrete = substitute_type(type_, subs);
+            visit_call(subs, module_name, label, &concrete);
+        }
     }
 }
 
@@ -869,10 +1147,19 @@ fn direct_callee(fun: &TypedExpr) -> Option<(EcoString, EcoString)> {
             module_name, label, ..
         } => Some((module_name.clone(), label.clone())),
         TypedExpr::Var { constructor, name, .. } => {
-            // Local references resolve in the current module; the
-            // worklist driver fills in the module name from context.
-            let _ = constructor;
-            Some((EcoString::from(""), name.clone()))
+            // Same-module references carry their defining module in
+            // the `ModuleFn` / `Record` variant. We use that so the
+            // worklist driver can look the callee up in the function
+            // table directly, without needing extra context.
+            match &constructor.variant {
+                crate::type_::ValueConstructorVariant::ModuleFn { module, .. } => {
+                    Some((module.clone(), name.clone()))
+                }
+                crate::type_::ValueConstructorVariant::Record { module, .. } => {
+                    Some((module.clone(), name.clone()))
+                }
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -881,21 +1168,62 @@ fn direct_callee(fun: &TypedExpr) -> Option<(EcoString, EcoString)> {
 /// Given a callee's identity and the concrete `Fn(_) -> _` type at
 /// the call site (with generics already resolved through any active
 /// outer substitution), return the ordered list of concrete type
-/// args to instantiate it with. Returns None if the callee's schema
-/// cannot be located in the current setup — that's the cross-package
-/// loading TODO.
-fn derive_type_args_for_callee(
-    _module: &str,
-    _name: &str,
-    _concrete_fn_type: &Type,
+/// args to instantiate it with.
+///
+/// Resolution succeeds when the callee is present in `table`:
+/// the declared schema (params + return type) is paired with the
+/// concrete site type, [`extract_substitutions`] reads off the
+/// `{generic_id → concrete}` map, and the result is ordered by the
+/// schema's generic-id order (same convention as
+/// [`build_substitutions`]).
+///
+/// Returns `None` when:
+/// - the callee isn't in `table` (typically a cross-package
+///   reference — the loader doesn't yet ship dependency-package
+///   bodies through to codegen);
+/// - the (schema, concrete) pair is structurally incompatible
+///   (`extract_substitutions` returned an error, which generally
+///   means the type checker has earlier issues that the codegen is
+///   downstream of).
+///
+/// Returns `Some(vec![])` when the callee is monomorphic — the
+/// schema has no generic ids, so no type args are needed.
+pub fn derive_type_args_for_callee(
+    module: &str,
+    name: &str,
+    concrete_fn_type: &Type,
+    table: &FunctionTable<'_>,
 ) -> Option<Vec<Arc<Type>>> {
-    // TODO(target-c): once the worklist driver carries a reference
-    // to the function table, look up the callee, build an
-    // (declared, concrete) pair, and call extract_substitutions.
-    // For now we conservatively return an empty list — equivalent to
-    // saying "treat as non-generic" — which is correct for monomorphic
-    // callees and only loses precision on generic ones.
-    Some(Vec::new())
+    let function = *table.get(&(EcoString::from(module), EcoString::from(name)))?;
+    let schema_args: Vec<Arc<Type>> = function
+        .arguments
+        .iter()
+        .map(|a| Arc::clone(&a.type_))
+        .collect();
+    let schema_fn = Type::Fn {
+        arguments: schema_args,
+        return_: Arc::clone(&function.return_type),
+    };
+    let mut subs = Substitutions::new();
+    extract_substitutions(&schema_fn, concrete_fn_type, &mut subs).ok()?;
+
+    let mut ordered_ids: Vec<u64> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    for argument in &function.arguments {
+        collect_generic_ids(&argument.type_, &mut ordered_ids, &mut seen);
+    }
+    collect_generic_ids(&function.return_type, &mut ordered_ids, &mut seen);
+
+    let mut result = Vec::with_capacity(ordered_ids.len());
+    for id in ordered_ids {
+        // `extract_substitutions` should have populated every
+        // generic in the schema; an absent entry means the schema
+        // has an `Unbound`/`Generic` that the call site didn't pin
+        // down (which would be a type-checker bug, but we degrade
+        // gracefully).
+        result.push(subs.remove(&id)?);
+    }
+    Some(result)
 }
 
 /// Convenience entry point. Builds the function table from a single
@@ -1169,6 +1497,173 @@ mod tests {
             type_args: vec![string_type()],
         };
         assert_ne!(id_int.mangled_name(), id_string.mangled_name());
+    }
+
+    #[test]
+    fn walk_expr_visits_higher_order_var_reference() {
+        // Direct construction of a `Var` whose constructor is
+        // `ModuleFn`. Walking it should fire `visit_call` once.
+        use crate::ast::{Publicity, SrcSpan, TypedExpr};
+        use crate::type_::{
+            Deprecation, ValueConstructor, ValueConstructorVariant,
+        };
+        use crate::type_::expression::{Implementations, Purity};
+        let fn_type = Arc::new(Type::Fn {
+            arguments: vec![int_type()],
+            return_: int_type(),
+        });
+        let constructor = ValueConstructor {
+            publicity: Publicity::Public,
+            deprecation: Deprecation::NotDeprecated,
+            variant: ValueConstructorVariant::ModuleFn {
+                name: EcoString::from("inc"),
+                field_map: None,
+                module: EcoString::from("demo/mod"),
+                arity: 1,
+                location: SrcSpan { start: 0, end: 0 },
+                documentation: None,
+                implementations: Implementations {
+                    gleam: true,
+                    can_run_on_erlang: true,
+                    can_run_on_javascript: true,
+                    can_run_on_c: true,
+                    uses_erlang_externals: false,
+                    uses_javascript_externals: false,
+                    uses_c_externals: false,
+                },
+                external_erlang: None,
+                external_javascript: None,
+                purity: Purity::Pure,
+            },
+            type_: Arc::clone(&fn_type),
+        };
+        let var = TypedExpr::Var {
+            location: SrcSpan { start: 0, end: 0 },
+            constructor,
+            name: EcoString::from("inc"),
+        };
+        let subs: Substitutions = HashMap::new();
+        let visits = RefCell::new(Vec::<(EcoString, EcoString)>::new());
+        walk_expr(&var, &subs, &mut |_subs, module, name, _concrete| {
+            visits.borrow_mut().push((module.clone(), name.clone()));
+        });
+        let visits = visits.into_inner();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].0, "demo/mod");
+        assert_eq!(visits[0].1, "inc");
+    }
+
+    #[test]
+    fn walk_expr_visits_module_select_value_reference() {
+        // A bare `other_module.thing` outside a Call enqueues an
+        // instantiation under the resolved module + label.
+        use crate::ast::{SrcSpan, TypedExpr};
+        use crate::type_::ModuleValueConstructor;
+        let fn_type = Arc::new(Type::Fn {
+            arguments: vec![int_type()],
+            return_: int_type(),
+        });
+        let select = TypedExpr::ModuleSelect {
+            location: SrcSpan { start: 0, end: 0 },
+            field_start: 0,
+            type_: fn_type,
+            label: EcoString::from("inc"),
+            module_name: EcoString::from("demo/other"),
+            module_alias: EcoString::from("other"),
+            constructor: ModuleValueConstructor::Fn {
+                location: SrcSpan { start: 0, end: 0 },
+                module: EcoString::from("demo/other"),
+                name: EcoString::from("inc"),
+                documentation: None,
+                field_map: None,
+                purity: crate::type_::expression::Purity::Pure,
+                external_erlang: None,
+                external_javascript: None,
+            },
+        };
+        let subs: Substitutions = HashMap::new();
+        let visits = RefCell::new(Vec::<(EcoString, EcoString)>::new());
+        walk_expr(&select, &subs, &mut |_subs, module, name, _concrete| {
+            visits.borrow_mut().push((module.clone(), name.clone()));
+        });
+        let visits = visits.into_inner();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].0, "demo/other");
+        assert_eq!(visits[0].1, "inc");
+    }
+
+    #[test]
+    fn collect_named_types_records_user_types_and_skips_prelude() {
+        // List(MyType(Int)) should record `MyType__Int` but not
+        // `List` (prelude types are not user-defined).
+        let inner_int = int_type();
+        let user_type = Arc::new(Type::Named {
+            publicity: crate::ast::Publicity::Public,
+            package: EcoString::from(""),
+            module: EcoString::from("demo/mod"),
+            name: EcoString::from("MyType"),
+            arguments: vec![Arc::clone(&inner_int)],
+            inferred_variant: None,
+        });
+        let list_of_user = Arc::new(Type::Named {
+            publicity: crate::ast::Publicity::Public,
+            package: EcoString::from(""),
+            module: EcoString::from("gleam"),
+            name: EcoString::from("List"),
+            arguments: vec![Arc::clone(&user_type)],
+            inferred_variant: None,
+        });
+        let mut sink = HashSet::new();
+        collect_named_types(&list_of_user, &mut sink);
+
+        let expected = MonoTypeId {
+            module: EcoString::from("demo/mod"),
+            name: EcoString::from("MyType"),
+            type_args: vec![inner_int],
+        }
+        .mangled_name();
+        assert!(sink.contains(&expected), "sink = {sink:?}");
+        // Prelude types stay out of the sink even though they were
+        // walked through.
+        for entry in &sink {
+            assert!(!entry.contains("__t__List"), "unexpected: {entry}");
+        }
+    }
+
+    #[test]
+    fn collect_named_types_distinguishes_instantiations() {
+        // `MyType(Int)` and `MyType(String)` must produce two
+        // distinct sink entries.
+        let make_named = |arg| {
+            Arc::new(Type::Named {
+                publicity: crate::ast::Publicity::Public,
+                package: EcoString::from(""),
+                module: EcoString::from("demo/mod"),
+                name: EcoString::from("MyType"),
+                arguments: vec![arg],
+                inferred_variant: None,
+            })
+        };
+        let mut sink = HashSet::new();
+        collect_named_types(&make_named(int_type()), &mut sink);
+        collect_named_types(&make_named(string_type()), &mut sink);
+        assert_eq!(sink.len(), 2, "sink = {sink:?}");
+    }
+
+    #[test]
+    fn derive_type_args_returns_none_for_unknown_callee() {
+        // Cross-package (or otherwise unavailable) callees aren't in
+        // `table`; the lookup degrades to `None` so the worklist
+        // driver simply skips the instantiation instead of guessing.
+        let table: FunctionTable<'_> = HashMap::new();
+        let concrete = Type::Fn {
+            arguments: vec![int_type()],
+            return_: int_type(),
+        };
+        assert!(
+            derive_type_args_for_callee("missing/pkg", "missing", &concrete, &table)
+                .is_none()
+        );
     }
 
     #[test]

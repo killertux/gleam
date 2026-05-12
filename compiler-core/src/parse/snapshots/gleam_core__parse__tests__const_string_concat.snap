@@ -1,5 +1,6 @@
 ---
 source: compiler-core/src/parse/tests.rs
+assertion_line: 1450
 expression: "\nconst cute = \"cute\"\nconst cute_bee = cute <> \"bee\"\n"
 ---
 Parsed {
@@ -36,8 +37,10 @@ Parsed {
                             gleam: true,
                             can_run_on_erlang: true,
                             can_run_on_javascript: true,
+                            can_run_on_c: true,
                             uses_erlang_externals: false,
                             uses_javascript_externals: false,
+                            uses_c_externals: false,
                         },
                     },
                 ),
@@ -87,8 +90,10 @@ Parsed {
                             gleam: true,
                             can_run_on_erlang: true,
                             can_run_on_javascript: true,
+                            can_run_on_c: true,
                             uses_erlang_externals: false,
                             uses_javascript_externals: false,
+                            uses_c_externals: false,
                         },
                     },
                 ),

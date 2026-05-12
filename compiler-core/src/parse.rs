@@ -126,21 +126,22 @@ struct Attributes {
     deprecated: Deprecation,
     external_erlang: Option<(EcoString, EcoString, SrcSpan)>,
     external_javascript: Option<(EcoString, EcoString, SrcSpan)>,
+    external_c: Option<(EcoString, EcoString, SrcSpan)>,
     internal: InternalAttribute,
 }
 
 impl Attributes {
     fn has_function_only(&self) -> bool {
-        self.external_erlang.is_some() || self.external_javascript.is_some()
+        self.external_erlang.is_some()
+            || self.external_javascript.is_some()
+            || self.external_c.is_some()
     }
 
     fn has_external_for(&self, target: Target) -> bool {
         match target {
             Target::Erlang => self.external_erlang.is_some(),
             Target::JavaScript => self.external_javascript.is_some(),
-            // TODO(target-c): track external_c on Attributes once the parser
-            // recognises @external(c, ...).
-            Target::C => false,
+            Target::C => self.external_c.is_some(),
         }
     }
 
@@ -148,10 +149,7 @@ impl Attributes {
         match target {
             Target::Erlang => self.external_erlang = ext,
             Target::JavaScript => self.external_javascript = ext,
-            Target::C => {
-                // TODO(target-c): wire @external(c, ...) once parser supports it.
-                let _ = ext;
-            }
+            Target::C => self.external_c = ext,
         }
     }
 }
@@ -2243,12 +2241,15 @@ where
             deprecation: std::mem::take(&mut attributes.deprecated),
             external_erlang: attributes.external_erlang.take(),
             external_javascript: attributes.external_javascript.take(),
+            external_c: attributes.external_c.take(),
             implementations: Implementations {
                 gleam: true,
                 can_run_on_erlang: true,
                 can_run_on_javascript: true,
+                can_run_on_c: true,
                 uses_erlang_externals: false,
                 uses_javascript_externals: false,
+                uses_c_externals: false,
             },
             purity: Purity::Pure,
         })))
@@ -2538,6 +2539,7 @@ where
                         // Expecting all but the deprecated atterbutes to be default
                         if attributes.external_erlang.is_some()
                             || attributes.external_javascript.is_some()
+                            || attributes.external_c.is_some()
                             || attributes.target.is_some()
                             || attributes.internal != InternalAttribute::Missing
                         {
@@ -2626,6 +2628,7 @@ where
             deprecation: std::mem::take(&mut attributes.deprecated),
             external_erlang: std::mem::take(&mut attributes.external_erlang),
             external_javascript: std::mem::take(&mut attributes.external_javascript),
+            external_c: std::mem::take(&mut attributes.external_c),
         })))
     }
 
@@ -3189,8 +3192,10 @@ where
                         gleam: true,
                         can_run_on_erlang: true,
                         can_run_on_javascript: true,
+                        can_run_on_c: true,
                         uses_erlang_externals: false,
                         uses_javascript_externals: false,
+                        uses_c_externals: false,
                     },
                 })))
             }
@@ -4566,6 +4571,7 @@ functions are declared separately from types.";
         let target = match name.as_str() {
             "erlang" => Target::Erlang,
             "javascript" => Target::JavaScript,
+            "c" => Target::C,
             _ => return parse_error(ParseErrorType::UnknownTarget, SrcSpan::new(start, end)),
         };
 

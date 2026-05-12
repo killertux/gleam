@@ -153,13 +153,27 @@ pub fn setup(
                 run_javascript_bun_command(paths, &main_function.package, &module, arguments)
             }
         },
-        // TODO(target-c): launch the compiled native binary once the C
-        // codegen and `cc` invocation land.
-        Target::C => Err(Error::ShellProgramNotFound {
-            program: "the gleam C target is not yet implemented".into(),
-            os: gleam_core::error::OS::Other,
-        }),
+        Target::C => run_c_command(paths, &main_function.package, arguments),
     }
+}
+
+fn run_c_command(
+    paths: &ProjectPaths,
+    package: &str,
+    arguments: Vec<String>,
+) -> Result<Command, Error> {
+    let binary_extension = if cfg!(windows) { ".exe" } else { "" };
+    let binary = paths
+        .build_directory_for_package(Mode::Dev, Target::C, package)
+        .join(format!("{package}{binary_extension}"));
+
+    Ok(Command {
+        program: binary.to_string(),
+        args: arguments,
+        env: vec![],
+        cwd: None,
+        stdio: Stdio::Inherit,
+    })
 }
 
 fn run_erlang_command(

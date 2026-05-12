@@ -219,7 +219,9 @@ where
         // dependency has warnings, only if the root package does.
         self.warnings.reset_count();
 
-        let root_package = self.compile_root_package().into_result()?;
+        let root_package = self
+            .compile_root_package_with_deps(&compiled_dependency_modules)
+            .into_result()?;
 
         // TODO: test
         if self.options.warnings_as_errors && self.warnings.count() > 0 {
@@ -236,8 +238,25 @@ where
     }
 
     pub fn compile_root_package(&mut self) -> Outcome<Package, Error> {
+        self.compile_root_package_with_deps(&[])
+    }
+
+    /// Like [`compile_root_package`] but additionally threads
+    /// freshly-compiled dependency typed modules through to the
+    /// C codegen so cross-package generic functions can be
+    /// specialised for the root package's concrete instantiations.
+    /// Erlang and JS codegen ignore the slice.
+    fn compile_root_package_with_deps(
+        &mut self,
+        cross_package_modules: &[Module],
+    ) -> Outcome<Package, Error> {
         let config = self.config.clone();
-        self.compile_gleam_package(&config, true, self.paths.root().to_path_buf())
+        self.compile_gleam_package_with_deps(
+            &config,
+            true,
+            self.paths.root().to_path_buf(),
+            cross_package_modules,
+        )
             .map(
                 |Compiled {
                      modules,
@@ -584,6 +603,22 @@ where
         is_root: bool,
         root_path: Utf8PathBuf,
     ) -> Outcome<Compiled, Error> {
+        self.compile_gleam_package_with_deps(config, is_root, root_path, &[])
+    }
+
+    /// Like [`compile_gleam_package`] but additionally threads
+    /// dependency typed modules into `PackageCompiler::compile`
+    /// so the C codegen can specialise cross-package generic
+    /// functions for this package's concrete call sites. Only
+    /// non-empty when invoked from the root-package entry; deps
+    /// compile in isolation.
+    fn compile_gleam_package_with_deps(
+        &mut self,
+        config: &PackageConfig,
+        is_root: bool,
+        root_path: Utf8PathBuf,
+        cross_package_modules: &[Module],
+    ) -> Outcome<Compiled, Error> {
         let out_path =
             self.paths
                 .build_directory_for_package(self.mode(), self.target(), &config.name);
@@ -661,14 +696,18 @@ where
             compiler.check_module_conflicts = CheckModuleConflicts::DoNotCheck;
         };
 
-        // Compile project to Erlang or JavaScript source code
-        compiler.compile(
+        // Compile project to Erlang, JavaScript, or C source code.
+        // For C, `cross_package_modules` is fed in so the codegen
+        // can specialise cross-package generic functions for this
+        // package's concrete call sites.
+        compiler.compile_with_cross_package_modules(
             &mut self.warnings,
             &mut self.importable_modules,
             &mut self.defined_modules,
             &mut self.stale_modules,
             &mut self.incomplete_modules,
             self.telemetry,
+            cross_package_modules,
         )
     }
 }

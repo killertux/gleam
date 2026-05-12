@@ -1,0 +1,137 @@
+---
+source: compiler-core/src/parse/tests.rs
+assertion_line: 847
+expression: "\n@external(c, \"math.h\", \"sqrt\")\npub fn sqrt(x: Float) -> Float\n"
+---
+Parsed {
+    module: Module {
+        name: "",
+        documentation: [],
+        type_info: (),
+        definitions: [
+            TargetedDefinition {
+                definition: Function(
+                    Function {
+                        location: SrcSpan {
+                            start: 32,
+                            end: 53,
+                        },
+                        body_start: None,
+                        end_position: 53,
+                        name: Some(
+                            (
+                                SrcSpan {
+                                    start: 39,
+                                    end: 43,
+                                },
+                                "sqrt",
+                            ),
+                        ),
+                        arguments: [
+                            Arg {
+                                names: Named {
+                                    name: "x",
+                                    location: SrcSpan {
+                                        start: 44,
+                                        end: 45,
+                                    },
+                                },
+                                location: SrcSpan {
+                                    start: 44,
+                                    end: 52,
+                                },
+                                annotation: Some(
+                                    Constructor(
+                                        TypeAstConstructor {
+                                            location: SrcSpan {
+                                                start: 47,
+                                                end: 52,
+                                            },
+                                            name: Unqualified {
+                                                name: "Float",
+                                                location: SrcSpan {
+                                                    start: 47,
+                                                    end: 52,
+                                                },
+                                            },
+                                            arguments: [],
+                                            start_parentheses: None,
+                                        },
+                                    ),
+                                ),
+                                type_: (),
+                            },
+                        ],
+                        body: [],
+                        publicity: Public,
+                        deprecation: NotDeprecated,
+                        return_annotation: Some(
+                            Constructor(
+                                TypeAstConstructor {
+                                    location: SrcSpan {
+                                        start: 57,
+                                        end: 62,
+                                    },
+                                    name: Unqualified {
+                                        name: "Float",
+                                        location: SrcSpan {
+                                            start: 57,
+                                            end: 62,
+                                        },
+                                    },
+                                    arguments: [],
+                                    start_parentheses: None,
+                                },
+                            ),
+                        ),
+                        return_type: (),
+                        documentation: None,
+                        external_erlang: None,
+                        external_javascript: None,
+                        external_c: Some(
+                            (
+                                "math.h",
+                                "sqrt",
+                                SrcSpan {
+                                    start: 1,
+                                    end: 31,
+                                },
+                            ),
+                        ),
+                        implementations: Implementations {
+                            gleam: true,
+                            can_run_on_erlang: true,
+                            can_run_on_javascript: true,
+                            can_run_on_c: true,
+                            uses_erlang_externals: false,
+                            uses_javascript_externals: false,
+                            uses_c_externals: false,
+                        },
+                        purity: Pure,
+                    },
+                ),
+                target: None,
+            },
+        ],
+        names: Names {
+            local_types: {},
+            imported_modules: {},
+            type_variables: {},
+            local_value_constructors: {},
+            reexport_aliases: {},
+        },
+        unused_definition_positions: {},
+    },
+    extra: ModuleExtra {
+        module_comments: [],
+        doc_comments: [],
+        comments: [],
+        empty_lines: [],
+        new_lines: [
+            0,
+            31,
+            62,
+        ],
+        trailing_commas: [],
+    },
+}

@@ -66,6 +66,19 @@ where
             return read_source(name).map(Input::New);
         }
 
+        // The C target performs cross-module / cross-package generic-function
+        // specialisation at codegen time, which requires typed function bodies
+        // to be live in memory — something the `.cache_meta` format does not
+        // currently carry. When codegen is needed for the C target, force a
+        // recompile so the typed AST is available to the C backend.
+        //
+        // See AGENTS.md §5.6 "Cross-package function-table loading" for the
+        // sidecar metadata work that would lift this restriction.
+        if self.codegen.is_required() && self.target == Target::C {
+            tracing::debug!(?name, "c_target_requires_typed_bodies");
+            return read_source(name).map(Input::New);
+        }
+
         // If the timestamp of the source is newer than the cache entry and
         // the hash of the source differs from the one in the cache entry,
         // then we need to recompile.

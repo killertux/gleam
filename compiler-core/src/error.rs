@@ -1403,6 +1403,17 @@ your app.src file \"{app_ver}\"."
                             "node" => text.push_str(&brew_install("Node.js", "node")),
                             "bun" => text.push_str(&brew_install("Bun", "oven-sh/bun/bun")),
                             "git" => text.push_str(&brew_install("Git", "git")),
+                            "cc" | "gcc" | "clang" => text.push_str(
+                                "\n\nA C toolchain ships with the Xcode Command Line Tools: \
+                                 xcode-select --install\n\
+                                 \n\
+                                 The Gleam C target also needs the Boehm-Demers-Weiser \
+                                 garbage collector: brew install bdw-gc\n\
+                                 \n\
+                                 If libgc is installed under a non-standard prefix, set \
+                                 GLEAM_LIBGC_PREFIX (Homebrew: \
+                                 GLEAM_LIBGC_PREFIX=\"$(brew --prefix bdw-gc)\").",
+                            ),
                             _ => (),
                         }
                     }
@@ -1414,6 +1425,11 @@ your app.src file \"{app_ver}\"."
                             Distro::Ubuntu | Distro::Debian => match program.as_str() {
                                 "elixir" => text.push_str(&apt_install("Elixir", "elixir")),
                                 "git" => text.push_str(&apt_install("Git", "git")),
+                                "cc" | "gcc" | "clang" => text.push_str(
+                                    "\n\nA C toolchain plus the Boehm GC headers are needed \
+                                     for the Gleam C target:\n\
+                                     sudo apt install build-essential libgc-dev",
+                                ),
                                 _ => (),
                             },
                             Distro::Other => (),

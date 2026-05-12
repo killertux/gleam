@@ -25,11 +25,29 @@ pub fn is_odd(n: Int) -> Bool {
 #include "prelude.h"
 
 gleam_bool_t my__mod__is_odd(gleam_int_t n) {
-    return /* TODO(target-c): case */ (gleam_bool_t){0};
+    return ({
+        gleam_bool_t _gleam_t0 = (gleam_bool_t){0};
+        gleam_int_t _g_subj0 = n;
+        if ((_g_subj0) == (gleam_int_t)0LL) {
+            _gleam_t0 = (gleam_bool_t)false;
+        } else {
+            _gleam_t0 = my__mod__is_even(((n) - (((gleam_int_t)1LL))));
+        }
+        _gleam_t0;
+    });
 }
 
 gleam_bool_t my__mod__is_even(gleam_int_t n) {
-    return /* TODO(target-c): case */ (gleam_bool_t){0};
+    return ({
+        gleam_bool_t _gleam_t0 = (gleam_bool_t){0};
+        gleam_int_t _g_subj0 = n;
+        if ((_g_subj0) == (gleam_int_t)0LL) {
+            _gleam_t0 = (gleam_bool_t)true;
+        } else {
+            _gleam_t0 = my__mod__is_odd(((n) - (((gleam_int_t)1LL))));
+        }
+        _gleam_t0;
+    });
 }
 
 

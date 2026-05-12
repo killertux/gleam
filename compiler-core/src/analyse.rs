@@ -447,6 +447,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             has_body: true,
             has_erlang_external: false,
             has_javascript_external: false,
+            has_c_external: false,
         };
         let mut expr_typer = ExprTyper::new(environment, definition, &mut self.problems);
         let typed_expr = expr_typer.infer_const(&annotation, *value);
@@ -540,6 +541,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             deprecation,
             external_erlang,
             external_javascript,
+            external_c,
             return_type: (),
             implementations: _,
             purity: _,
@@ -564,14 +566,19 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
         self.assert_valid_javascript_external(&name, external_javascript.as_ref(), location);
 
         // Find the external implementation for the current target, if one has been given.
-        let external =
-            target_function_implementation(target, &external_erlang, &external_javascript);
+        let external = target_function_implementation(
+            target,
+            &external_erlang,
+            &external_javascript,
+            &external_c,
+        );
 
         // The function must have at least one implementation somewhere.
         let has_implementation = self.ensure_function_has_an_implementation(
             &body,
             &external_erlang,
             &external_javascript,
+            &external_c,
             location,
         );
 
@@ -588,6 +595,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             has_body,
             has_erlang_external: external_erlang.is_some(),
             has_javascript_external: external_javascript.is_some(),
+            has_c_external: external_c.is_some(),
         };
 
         // We have already registered the function in the `register_value_from_function`
@@ -821,6 +829,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             body,
             external_erlang,
             external_javascript,
+            external_c,
             implementations,
             purity,
         };
@@ -901,10 +910,11 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
         body: &[UntypedStatement],
         external_erlang: &Option<(EcoString, EcoString, SrcSpan)>,
         external_javascript: &Option<(EcoString, EcoString, SrcSpan)>,
+        external_c: &Option<(EcoString, EcoString, SrcSpan)>,
         location: SrcSpan,
     ) -> bool {
-        match (external_erlang, external_javascript) {
-            (None, None) if body.is_empty() => {
+        match (external_erlang, external_javascript, external_c) {
+            (None, None, None) if body.is_empty() => {
                 self.problems.error(Error::NoImplementation { location });
                 false
             }
@@ -1000,6 +1010,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             deprecation,
             external_erlang,
             external_javascript,
+            external_c,
             ..
         } = t;
 
@@ -1109,7 +1120,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                 });
         }
 
-        if external_erlang.is_some() || external_javascript.is_some() {
+        if external_erlang.is_some() || external_javascript.is_some() || external_c.is_some() {
             self.track_feature_usage(FeatureKind::ExternalCustomType, location);
 
             if !constructors.is_empty() {
@@ -1132,6 +1143,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             deprecation,
             external_erlang,
             external_javascript,
+            external_c,
         })
     }
 
@@ -1579,6 +1591,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             documentation,
             external_erlang,
             external_javascript,
+            external_c,
             deprecation,
             end_position: _,
             body: _,
@@ -1616,7 +1629,9 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
 
         // When external implementations are present then the type annotations
         // must be given in full, so we disallow holes in the annotations.
-        hydrator.permit_holes(external_erlang.is_none() && external_javascript.is_none());
+        hydrator.permit_holes(
+            external_erlang.is_none() && external_javascript.is_none() && external_c.is_none(),
+        );
 
         let arguments_types = arguments
             .iter()
@@ -1757,15 +1772,12 @@ fn target_function_implementation<'a>(
     target: Target,
     external_erlang: &'a Option<(EcoString, EcoString, SrcSpan)>,
     external_javascript: &'a Option<(EcoString, EcoString, SrcSpan)>,
+    external_c: &'a Option<(EcoString, EcoString, SrcSpan)>,
 ) -> &'a Option<(EcoString, EcoString, SrcSpan)> {
     match target {
         Target::Erlang => external_erlang,
         Target::JavaScript => external_javascript,
-        // TODO(target-c): plumb external_c through analysis.
-        Target::C => {
-            const NONE: Option<(EcoString, EcoString, SrcSpan)> = None;
-            &NONE
-        }
+        Target::C => external_c,
     }
 }
 
@@ -1930,6 +1942,7 @@ fn generalise_function(
         return_type,
         external_erlang,
         external_javascript,
+        external_c,
         implementations,
         purity,
     } = function;
@@ -1993,6 +2006,7 @@ fn generalise_function(
         body,
         external_erlang,
         external_javascript,
+        external_c,
         implementations,
         purity,
     }

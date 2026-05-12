@@ -843,6 +843,16 @@ pub type Dict(key, value)
 }
 
 #[test]
+fn external_attribute_c_target() {
+    assert_parse_module!(
+        r#"
+@external(c, "math.h", "sqrt")
+pub fn sqrt(x: Float) -> Float
+"#
+    );
+}
+
+#[test]
 fn external_attribute_with_non_fn_definition() {
     assert_module_error!(
         r#"

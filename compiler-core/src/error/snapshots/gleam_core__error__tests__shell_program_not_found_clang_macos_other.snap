@@ -1,0 +1,12 @@
+---
+source: compiler-core/src/error/tests.rs
+assertion_line: 21
+expression: "err[0].text"
+---
+The program `clang` was not found. Is it installed?
+
+A C toolchain ships with the Xcode Command Line Tools: xcode-select --install
+
+The Gleam C target also needs the Boehm-Demers-Weiser garbage collector: brew install bdw-gc
+
+If libgc is installed under a non-standard prefix, set GLEAM_LIBGC_PREFIX (Homebrew: GLEAM_LIBGC_PREFIX="$(brew --prefix bdw-gc)").

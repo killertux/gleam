@@ -15,7 +15,7 @@ pub fn double(x: Int) -> Int {
 /* source module: my/mod */
 #include "prelude.h"
 
-gleam_int_t my__mod__double_g(gleam_int_t x) {
+gleam_int_t my__mod__double(gleam_int_t x) {
     gleam_int_t y = ((x) + (x));
     return y;
 }
@@ -28,5 +28,5 @@ gleam_int_t my__mod__double_g(gleam_int_t x) {
 
 #include "prelude.h"
 
-gleam_int_t my__mod__double_g(gleam_int_t x);
+gleam_int_t my__mod__double(gleam_int_t x);
 #endif

@@ -48,12 +48,17 @@ pub struct Implementations {
     pub gleam: bool,
     pub can_run_on_erlang: bool,
     pub can_run_on_javascript: bool,
+    #[serde(default)]
+    pub can_run_on_c: bool,
     /// Whether the function has an implementation that uses external erlang
     /// code.
     pub uses_erlang_externals: bool,
     /// Whether the function has an implementation that uses external javascript
     /// code.
     pub uses_javascript_externals: bool,
+    /// Whether the function has an implementation that uses external C code.
+    #[serde(default)]
+    pub uses_c_externals: bool,
 }
 
 impl Implementations {
@@ -62,8 +67,10 @@ impl Implementations {
             gleam: true,
             can_run_on_erlang: true,
             can_run_on_javascript: true,
+            can_run_on_c: true,
             uses_javascript_externals: false,
             uses_erlang_externals: false,
+            uses_c_externals: false,
         }
     }
 }
@@ -160,6 +167,8 @@ pub struct FunctionDefinition {
     pub has_erlang_external: bool,
     /// The function has @external(JavaScript, "...", "...")
     pub has_javascript_external: bool,
+    /// The function has @external(c, "...", "...")
+    pub has_c_external: bool,
 }
 
 impl FunctionDefinition {
@@ -167,9 +176,7 @@ impl FunctionDefinition {
         match target {
             Target::Erlang => self.has_erlang_external,
             Target::JavaScript => self.has_javascript_external,
-            // TODO(target-c): track has_c_external once the parser recognises
-            // @external(c, ...).
-            Target::C => false,
+            Target::C => self.has_c_external,
         }
     }
 }
@@ -189,13 +196,16 @@ impl Implementations {
             gleam,
             uses_erlang_externals: other_uses_erlang_externals,
             uses_javascript_externals: other_uses_javascript_externals,
+            uses_c_externals: other_uses_c_externals,
             can_run_on_erlang: other_can_run_on_erlang,
             can_run_on_javascript: other_can_run_on_javascript,
+            can_run_on_c: other_can_run_on_c,
         } = implementations;
         let FunctionDefinition {
             has_body: _,
             has_erlang_external,
             has_javascript_external,
+            has_c_external,
         } = current_function_definition;
 
         // If a pure-Gleam function uses a function that doesn't have a pure
@@ -208,6 +218,8 @@ impl Implementations {
             || (self.can_run_on_erlang && (*gleam || *other_can_run_on_erlang));
         self.can_run_on_javascript = *has_javascript_external
             || (self.can_run_on_javascript && (*gleam || *other_can_run_on_javascript));
+        self.can_run_on_c =
+            *has_c_external || (self.can_run_on_c && (*gleam || *other_can_run_on_c));
 
         // If a function uses a function that relies on external code (be it
         // javascript or erlang) then it's considered as using external code as
@@ -230,6 +242,7 @@ impl Implementations {
         self.uses_erlang_externals = self.uses_erlang_externals || *other_uses_erlang_externals;
         self.uses_javascript_externals =
             self.uses_javascript_externals || *other_uses_javascript_externals;
+        self.uses_c_externals = self.uses_c_externals || *other_uses_c_externals;
     }
 
     /// Returns true if the current target is supported by the given
@@ -241,8 +254,7 @@ impl Implementations {
             || match target {
                 Target::Erlang => self.can_run_on_erlang,
                 Target::JavaScript => self.can_run_on_javascript,
-                // TODO(target-c): track can_run_on_c once C externals exist.
-                Target::C => false,
+                Target::C => self.can_run_on_c,
             }
     }
 }
@@ -321,15 +333,16 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             gleam: definition.has_body,
             can_run_on_erlang: definition.has_body || definition.has_erlang_external,
             can_run_on_javascript: definition.has_body || definition.has_javascript_external,
+            can_run_on_c: definition.has_body || definition.has_c_external,
             uses_erlang_externals: definition.has_erlang_external,
             uses_javascript_externals: definition.has_javascript_external,
+            uses_c_externals: definition.has_c_external,
         };
 
         let uses_externals = match environment.target {
             Target::Erlang => implementations.uses_erlang_externals,
             Target::JavaScript => implementations.uses_javascript_externals,
-            // TODO(target-c): track uses_c_externals once C externals exist.
-            Target::C => false,
+            Target::C => implementations.uses_c_externals,
         };
 
         let purity = if is_trusted_pure_module(environment) {

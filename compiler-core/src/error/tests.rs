@@ -4,7 +4,9 @@ use insta::assert_snapshot;
 
 #[test]
 fn test_shell_program_not_found_error() {
-    let cmds = vec!["erlc", "rebar3", "deno", "elixir", "node", "bun", "git"];
+    let cmds = vec![
+        "erlc", "rebar3", "deno", "elixir", "node", "bun", "git", "cc", "gcc", "clang",
+    ];
     let oses = vec!["macos", "linux"];
     let distros = vec!["ubuntu", "other"];
 

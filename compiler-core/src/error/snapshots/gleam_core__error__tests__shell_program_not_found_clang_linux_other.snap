@@ -1,0 +1,6 @@
+---
+source: compiler-core/src/error/tests.rs
+assertion_line: 32
+expression: "err[0].text"
+---
+The program `clang` was not found. Is it installed?

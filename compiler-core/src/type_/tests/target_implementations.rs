@@ -19,12 +19,16 @@ macro_rules! assert_targets {
 }
 
 pub fn implementations(src: &str) -> Vec<(EcoString, Implementations)> {
+    implementations_for(src, Target::Erlang)
+}
+
+fn implementations_for(src: &str, target: Target) -> Vec<(EcoString, Implementations)> {
     compile_module_with_opts(
         "test_module",
         src,
         None,
         vec![],
-        Target::Erlang,
+        target,
         TargetSupport::NotEnforced,
         None,
     )
@@ -35,6 +39,23 @@ pub fn implementations(src: &str) -> Vec<(EcoString, Implementations)> {
     .map(|(name, value)| (name, value.variant.implementations()))
     .sorted()
     .collect_vec()
+}
+
+/// Like `assert_targets!` but compiles for the C target so a
+/// `@external(c, …)`-only public function isn't rejected by the
+/// (always enforced) main-module pass.
+macro_rules! assert_targets_c {
+    ($src:expr, $implementations:expr $(,)?) => {
+        let result = $crate::type_::tests::target_implementations::implementations_for(
+            $src,
+            Target::C,
+        );
+        let expected = $implementations
+            .iter()
+            .map(|(name, expected_impl)| ((*name).into(), *expected_impl))
+            .collect_vec();
+        assert_eq!(expected, result);
+    };
 }
 
 #[test]
@@ -53,6 +74,8 @@ pub fn pure_gleam_2() { pure_gleam_1() * 2 }
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: true,
                 }
             ),
             (
@@ -63,6 +86,8 @@ pub fn pure_gleam_2() { pure_gleam_1() * 2 }
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: true,
                 }
             )
         ],
@@ -87,6 +112,8 @@ pub fn erlang_only_2() { erlang_only_1() * 2 }
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: false,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -97,6 +124,8 @@ pub fn erlang_only_2() { erlang_only_1() * 2 }
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: false,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             )
         ],
@@ -122,6 +151,8 @@ pub fn all_externals_2() { all_externals_1() * 2 }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -132,6 +163,8 @@ pub fn all_externals_2() { all_externals_1() * 2 }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             )
         ],
@@ -161,6 +194,8 @@ pub fn pure_gleam() {
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: true,
                 }
             ),
             (
@@ -171,6 +206,8 @@ pub fn pure_gleam() {
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: true,
                 }
             ),
             (
@@ -181,6 +218,8 @@ pub fn pure_gleam() {
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: true,
                 }
             )
         ],
@@ -208,6 +247,8 @@ pub fn all_externals() -> Int { erlang_external_and_javascript_body() }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -218,6 +259,8 @@ pub fn all_externals() -> Int { erlang_external_and_javascript_body() }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -228,6 +271,8 @@ pub fn all_externals() -> Int { erlang_external_and_javascript_body() }
                     uses_javascript_externals: true,
                     can_run_on_erlang: false,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             )
         ],
@@ -255,6 +300,8 @@ pub fn all_externals() -> Int { javascript_external_and_erlang_body() }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -265,6 +312,8 @@ pub fn all_externals() -> Int { javascript_external_and_erlang_body() }
                     uses_javascript_externals: false,
                     can_run_on_erlang: true,
                     can_run_on_javascript: false,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             ),
             (
@@ -275,6 +324,8 @@ pub fn all_externals() -> Int { javascript_external_and_erlang_body() }
                     uses_javascript_externals: true,
                     can_run_on_erlang: true,
                     can_run_on_javascript: true,
+                    uses_c_externals: false,
+                    can_run_on_c: false,
                 }
             )
         ],
@@ -428,6 +479,171 @@ pub fn no_valid_erlang_impl() {
         None,
     );
     assert!(out.into_result().is_err());
+}
+
+// ---------------------------------------------------------------------------
+// C target coverage
+// ---------------------------------------------------------------------------
+
+#[test]
+pub fn c_external_only_function() {
+    // No Gleam body and only a C external — gleam: false,
+    // can_run_on_c: true, other targets: false.
+    assert_targets_c!(
+        r#"
+@external(c, "math.h", "sqrt")
+pub fn c_only(x: Float) -> Float
+"#,
+        [(
+            "c_only",
+            Implementations {
+                gleam: false,
+                uses_erlang_externals: false,
+                uses_javascript_externals: false,
+                uses_c_externals: true,
+                can_run_on_erlang: false,
+                can_run_on_javascript: false,
+                can_run_on_c: true,
+            }
+        )],
+    );
+}
+
+#[test]
+pub fn c_external_with_pure_body() {
+    // External plus a pure-Gleam fallback body — gleam: true,
+    // every target runs, and `uses_c_externals` is set because
+    // the C variant exists.
+    assert_targets!(
+        r#"
+@external(c, "math.h", "fabs")
+pub fn abs(x: Float) -> Float { x }
+"#,
+        [(
+            "abs",
+            Implementations {
+                gleam: true,
+                uses_erlang_externals: false,
+                uses_javascript_externals: false,
+                uses_c_externals: true,
+                can_run_on_erlang: true,
+                can_run_on_javascript: true,
+                can_run_on_c: true,
+            }
+        )],
+    );
+}
+
+#[test]
+pub fn c_external_propagates_through_caller() {
+    // A pure-Gleam function calling a C-external-only one inherits
+    // `uses_c_externals` but loses `gleam: true` (the callee can't
+    // run on every target).
+    assert_targets_c!(
+        r#"
+@external(c, "math.h", "sqrt")
+pub fn c_only(x: Float) -> Float
+
+pub fn double(x: Float) -> Float { c_only(x) +. c_only(x) }
+"#,
+        [
+            (
+                "c_only",
+                Implementations {
+                    gleam: false,
+                    uses_erlang_externals: false,
+                    uses_javascript_externals: false,
+                    uses_c_externals: true,
+                    can_run_on_erlang: false,
+                    can_run_on_javascript: false,
+                    can_run_on_c: true,
+                }
+            ),
+            (
+                "double",
+                Implementations {
+                    gleam: false,
+                    uses_erlang_externals: false,
+                    uses_javascript_externals: false,
+                    uses_c_externals: true,
+                    can_run_on_erlang: false,
+                    can_run_on_javascript: false,
+                    can_run_on_c: true,
+                }
+            )
+        ],
+    );
+}
+
+#[test]
+pub fn c_external_alongside_erlang_external_is_multi_target() {
+    // Two externals for two different targets — the function can
+    // run on both, and the JS target stays unreachable.
+    assert_targets_c!(
+        r#"
+@external(erlang, "math", "sqrt")
+@external(c, "math.h", "sqrt")
+pub fn sqrt(x: Float) -> Float
+"#,
+        [(
+            "sqrt",
+            Implementations {
+                gleam: false,
+                uses_erlang_externals: true,
+                uses_javascript_externals: false,
+                uses_c_externals: true,
+                can_run_on_erlang: true,
+                can_run_on_javascript: false,
+                can_run_on_c: true,
+            }
+        )],
+    );
+}
+
+#[test]
+pub fn invalid_c_with_external_only_other_target() {
+    // Building for the C target with a public function that has
+    // no C-compatible implementation must fail under enforced
+    // target support.
+    let src = r#"
+@external(erlang, "wibble", "wobble")
+fn erlang_only() -> Int
+
+@external(erlang, "one", "two")
+pub fn no_valid_c_impl() {
+  erlang_only()
+}
+"#;
+    let out = compile_module_with_opts(
+        "test_module",
+        src,
+        None,
+        vec![],
+        Target::C,
+        TargetSupport::Enforced,
+        None,
+    );
+    assert!(out.into_result().is_err());
+}
+
+#[test]
+pub fn valid_c_with_external() {
+    // The same setup but with a C external on the public function
+    // should pass enforcement.
+    let src = r#"
+@external(c, "wibble.h", "wobble")
+pub fn just_c(x: Int) -> Int
+"#;
+    let out = compile_module_with_opts(
+        "test_module",
+        src,
+        None,
+        vec![],
+        Target::C,
+        TargetSupport::Enforced,
+        None,
+    );
+    assert!(out.into_result().is_ok());
 }
 
 #[test]

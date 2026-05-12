@@ -259,9 +259,11 @@ impl ImplementationsInterface {
             gleam,
             uses_erlang_externals,
             uses_javascript_externals,
+            uses_c_externals: _,
 
             can_run_on_erlang,
             can_run_on_javascript,
+            can_run_on_c: _,
         } = implementations;
 
         ImplementationsInterface {

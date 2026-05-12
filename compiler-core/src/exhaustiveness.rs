@@ -1621,23 +1621,37 @@ pub enum ReadType {
     Int,
     String,
     BitArray,
-    UtfCodepoint,
+    /// Variable-bound codepoint segment in a bit-array pattern. The
+    /// payload carries the segment's encoding (utf8 / utf16 / utf32)
+    /// — picked up at construction time from the segment's options —
+    /// so backends that don't natively understand "codepoint segment"
+    /// (the C target in particular) can pick the right runtime
+    /// helper. See AGENTS.md §5.4.
+    UtfCodepoint(UtfCodepointEncoding),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum UtfCodepointEncoding {
+    Utf8,
+    Utf16,
+    Utf32,
 }
 
 impl ReadType {
     pub(crate) fn is_int(&self) -> bool {
         match self {
             ReadType::Int => true,
-            ReadType::Float | ReadType::String | ReadType::BitArray | ReadType::UtfCodepoint => {
-                false
-            }
+            ReadType::Float
+            | ReadType::String
+            | ReadType::BitArray
+            | ReadType::UtfCodepoint(_) => false,
         }
     }
 
     pub(crate) fn is_float(&self) -> bool {
         match self {
             ReadType::Float => true,
-            ReadType::Int | ReadType::String | ReadType::BitArray | ReadType::UtfCodepoint => false,
+            ReadType::Int | ReadType::String | ReadType::BitArray | ReadType::UtfCodepoint(_) => false,
         }
     }
 }
@@ -3530,7 +3544,18 @@ impl CaseToCompile {
                 type_ if type_.is_float() => ReadType::Float,
                 type_ if type_.is_string() => ReadType::String,
                 type_ if type_.is_bit_array() => ReadType::BitArray,
-                type_ if type_.is_utf_codepoint() => ReadType::UtfCodepoint,
+                type_ if type_.is_utf_codepoint() => {
+                    // Default codepoint encoding is UTF-8; segment
+                    // options can override.
+                    let encoding = if segment.has_utf16_codepoint_option() {
+                        UtfCodepointEncoding::Utf16
+                    } else if segment.has_utf32_codepoint_option() {
+                        UtfCodepointEncoding::Utf32
+                    } else {
+                        UtfCodepointEncoding::Utf8
+                    };
+                    ReadType::UtfCodepoint(encoding)
+                }
                 x => panic!("invalid segment type in exhaustiveness {x:?}"),
             };
 

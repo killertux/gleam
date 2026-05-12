@@ -524,9 +524,7 @@ fn do_build_hex_tarball(paths: &ProjectPaths, config: &mut PackageConfig) -> Res
     let generated_files = match target {
         Target::Erlang => generated_erlang_files(paths, &built.root_package)?,
         Target::JavaScript => vec![],
-        // TODO(target-c): include generated C sources/headers in the tarball
-        // once the C codegen lands.
-        Target::C => vec![],
+        Target::C => generated_c_files(paths, &built.root_package)?,
     };
     let src_files = project_files(Utf8Path::new(""))?;
     let contents_tar_gz = contents_tarball(&src_files, &generated_files)?;
@@ -710,6 +708,41 @@ fn generated_erlang_files(
     let app = format!("{}.app", &package.config.name);
     let appsrc = format!("{}.src", &app);
     files.push((tar_src.join(appsrc), fs::read(ebin.join(app))?));
+
+    Ok(files)
+}
+
+fn generated_c_files(
+    paths: &ProjectPaths,
+    package: &Package,
+) -> Result<Vec<(Utf8PathBuf, String)>> {
+    let mut files = vec![];
+
+    let dir = paths.build_directory_for_package(Mode::Prod, Target::C, &package.config.name);
+    let tar_src = Utf8Path::new("src");
+
+    // Generated per-module `.c` / `.h` pairs. Test/dev modules are
+    // excluded — only `src/` modules ship in the tarball.
+    for module in &package.modules {
+        if !module.origin.is_src() {
+            continue;
+        }
+        let safe_name = module.name.as_str().replace('/', "__");
+        let c_name = format!("{safe_name}.c");
+        let h_name = format!("{safe_name}.h");
+        files.push((tar_src.join(&c_name), fs::read(dir.join(&c_name))?));
+        files.push((tar_src.join(&h_name), fs::read(dir.join(&h_name))?));
+    }
+
+    // Runtime prelude — every package needs it to compile.
+    files.push((
+        tar_src.join("prelude.c"),
+        fs::read(dir.join("prelude.c"))?,
+    ));
+    files.push((
+        tar_src.join("prelude.h"),
+        fs::read(dir.join("prelude.h"))?,
+    ));
 
     Ok(files)
 }

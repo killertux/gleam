@@ -67,3 +67,11 @@ tempfile = "3"
 filetime = "0.2"
 pretty_assertions.workspace = true
 insta.workspace = true
+
+[features]
+# End-to-end test that drives `PackageCompiler` against a tiny hello-world
+# Gleam project, shells out to a real `cc` (with libgc), and runs the
+# produced binary. Off by default since it requires a working C
+# toolchain plus libgc on the test host; enable with
+# `cargo test -p gleam-cli --features cc-integration --test cc_integration`.
+cc-integration = []

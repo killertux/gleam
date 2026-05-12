@@ -1,0 +1,9 @@
+---
+source: compiler-core/src/error/tests.rs
+assertion_line: 32
+expression: "err[0].text"
+---
+The program `cc` was not found. Is it installed?
+
+A C toolchain plus the Boehm GC headers are needed for the Gleam C target:
+sudo apt install build-essential libgc-dev

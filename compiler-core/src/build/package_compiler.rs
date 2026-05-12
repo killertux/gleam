@@ -124,6 +124,35 @@ where
         incomplete_modules: &mut HashSet<EcoString>,
         telemetry: &dyn Telemetry,
     ) -> Outcome<Compiled, Error> {
+        self.compile_with_cross_package_modules(
+            warnings,
+            existing_modules,
+            already_defined_modules,
+            stale_modules,
+            incomplete_modules,
+            telemetry,
+            &[],
+        )
+    }
+
+    /// Like [`Self::compile`] but additionally accepts typed modules
+    /// from already-compiled dependency packages. Currently only the
+    /// C codegen consumes them — to specialise dep-defined generic
+    /// functions for the calling package's concrete instantiations.
+    /// Erlang and JavaScript codegen ignore the slice. Callers that
+    /// don't have dep typed ASTs available (cached-only builds,
+    /// tools that compile a single package in isolation, etc.) can
+    /// stick with `compile` and pass nothing.
+    pub fn compile_with_cross_package_modules(
+        mut self,
+        warnings: &WarningEmitter,
+        existing_modules: &mut im::HashMap<EcoString, type_::ModuleInterface>,
+        already_defined_modules: &mut im::HashMap<EcoString, DefinedModuleOrigin>,
+        stale_modules: &mut StaleTracker,
+        incomplete_modules: &mut HashSet<EcoString>,
+        telemetry: &dyn Telemetry,
+        cross_package_modules: &[Module],
+    ) -> Outcome<Compiled, Error> {
         let span = tracing::info_span!("compile", package = %self.config.name.as_str());
         let _enter = span.enter();
 
@@ -236,7 +265,9 @@ where
         //     modules
         // };
 
-        if let Err(error) = self.perform_codegen(&modules) {
+        if let Err(error) =
+            self.perform_codegen(&modules, existing_modules, cross_package_modules)
+        {
             return error.into();
         }
 
@@ -304,6 +335,54 @@ where
         Ok(())
     }
 
+    /// Walk `src/`, `test/`, and `dev/` for hand-written `.c`/`.h`
+    /// sidecar files, copy each into the build directory (so an
+    /// `#include "header.h"` in a generated `.c` resolves with the
+    /// `-I{build_dir}` flag), and return the set of `.c` files to add
+    /// to the `cc` invocation. Headers are copied but not returned —
+    /// they don't compile on their own.
+    fn copy_c_sidecars(&mut self) -> Result<Vec<Utf8PathBuf>> {
+        let project_paths = crate::paths::ProjectPaths::new(self.root.to_path_buf());
+        let mut c_files: Vec<Utf8PathBuf> = Vec::new();
+        let roots = [
+            project_paths.src_directory(),
+            project_paths.test_directory(),
+            project_paths.dev_directory(),
+        ];
+        for root in roots {
+            if !self.io.is_directory(&root) {
+                continue;
+            }
+            let mut walker = crate::io::DirWalker::new(root.clone());
+            while let Some(file) = walker.next_file(&self.io)? {
+                let extension = file.extension().unwrap_or_default();
+                if extension != "c" && extension != "h" {
+                    continue;
+                }
+                let relative = file
+                    .strip_prefix(&root)
+                    .expect("c-sidecar strip_prefix")
+                    .to_path_buf();
+                let destination = self.out.join(&relative);
+                if let Some(parent) = destination.parent() {
+                    self.io.mkdir(parent)?;
+                }
+                // Skip the copy if the destination is up to date.
+                if !(self.io.is_file(&destination)
+                    && self.io.modification_time(&file)?
+                        <= self.io.modification_time(&destination)?)
+                {
+                    self.io.copy(&file, &destination)?;
+                }
+                if extension == "c" {
+                    c_files.push(destination);
+                }
+            }
+        }
+        c_files.sort();
+        Ok(c_files)
+    }
+
     fn encode_and_write_metadata(&mut self, modules: &mut [Module]) -> Result<()> {
         if !self.write_metadata {
             tracing::debug!("package_metadata_writing_disabled");
@@ -349,7 +428,12 @@ where
         Ok(())
     }
 
-    fn perform_codegen(&mut self, modules: &[Module]) -> Result<()> {
+    fn perform_codegen(
+        &mut self,
+        modules: &[Module],
+        existing_modules: &im::HashMap<EcoString, type_::ModuleInterface>,
+        cross_package_modules: &[Module],
+    ) -> Result<()> {
         if !self.perform_codegen {
             tracing::debug!("skipping_codegen");
             return Ok(());
@@ -369,15 +453,20 @@ where
             TargetCodegenConfiguration::Erlang { app_file } => {
                 self.perform_erlang_codegen(modules, app_file.as_ref())
             }
-            TargetCodegenConfiguration::C { prelude_location } => {
-                self.perform_c_codegen(modules, prelude_location)
-            }
+            TargetCodegenConfiguration::C { prelude_location } => self.perform_c_codegen(
+                modules,
+                existing_modules,
+                cross_package_modules,
+                prelude_location,
+            ),
         }
     }
 
     fn perform_c_codegen(
         &mut self,
         modules: &[Module],
+        existing_modules: &im::HashMap<EcoString, type_::ModuleInterface>,
+        cross_package_modules: &[Module],
         _prelude_location: &camino::Utf8PathBuf,
     ) -> Result<()> {
         let io = self.io.clone();
@@ -389,18 +478,60 @@ where
         io.write(&self.out.join("prelude.h"), crate::c::PRELUDE_H)?;
         io.write(&self.out.join("prelude.c"), crate::c::PRELUDE_C)?;
 
+        // Copy any hand-written sidecar `.c`/`.h` files from `src/`
+        // (and `test/` / `dev/`) into the build dir so generated code
+        // can `#include` them and `cc` can compile them. Mirrors the
+        // Erlang backend's treatment of `.erl` sidecars.
+        let copied_c_sidecars = if self.copy_native_files {
+            self.copy_c_sidecars()?
+        } else {
+            Vec::new()
+        };
+
         // Track all .c files we'll feed into cc, plus discover the
         // module containing `pub fn main` (for the entrypoint shim).
         let mut c_sources: Vec<camino::Utf8PathBuf> = Vec::new();
         c_sources.push(self.out.join("prelude.c"));
+        c_sources.extend(copied_c_sidecars);
 
         let mut main_module: Option<EcoString> = None;
 
+        // Union of every module's `@external(c, "header.h", …)`
+        // includes. Used after the loop to ship the corresponding
+        // stdlib `.c`/`.h` files (from `crate::c::STDLIB_MODULES`)
+        // into `out_dir` and feed them to `cc`.
+        let mut external_c_headers: std::collections::BTreeSet<EcoString> =
+            std::collections::BTreeSet::new();
+
+        // Cross-package typed ASTs whose generic functions we may
+        // need to specialise for the calling package's concrete
+        // instantiations. Only freshly-compiled deps reach here
+        // (cached deps live behind their interface); cross-package
+        // generic calls into cached deps fall back to the
+        // unspecialised mangled name and won't link — see
+        // AGENTS.md §5.6 for the underlying cache gap.
+        let cross_package_asts: Vec<&crate::ast::TypedModule> = cross_package_modules
+            .iter()
+            .map(|m| &m.ast)
+            .collect();
         for module in modules {
             let line_numbers =
                 crate::line_numbers::LineNumbers::new(module.code.as_str());
-            let compiled =
-                crate::c::module(&module.ast, &line_numbers, &self.root);
+            // Collect sibling modules so cross-module record access /
+            // pattern matching can resolve variant typedef info.
+            let siblings: Vec<&crate::ast::TypedModule> = modules
+                .iter()
+                .filter(|m| m.name != module.name)
+                .map(|m| &m.ast)
+                .collect();
+            let compiled = crate::c::module_with_full_context(
+                &module.ast,
+                &siblings,
+                &cross_package_asts,
+                existing_modules,
+                &line_numbers,
+                &self.root,
+            );
 
             // Module path: replace `/` with `__` so flat-file output
             // works (mirrors the C symbol prefix).
@@ -410,12 +541,37 @@ where
             io.write(&c_path, &compiled.c_source)?;
             io.write(&h_path, &compiled.h_source)?;
             c_sources.push(c_path);
+            external_c_headers.extend(compiled.external_c_includes);
 
             // Detect a `pub fn main` (zero-argument). The user's main
             // becomes the program's entrypoint via the generated
             // `_gleam_entrypoint.c` shim.
             if main_module.is_none() && module_has_zero_arg_main(module) {
                 main_module = Some(module.name.clone());
+            }
+        }
+
+        // For each `@external(c, "gleam_<mod>.h", …)` declaration that
+        // matches a shipped stdlib module, drop the matching `.c`/`.h`
+        // pair into `out_dir` and add the `.c` to the `cc` line. Gated
+        // by use, so a program that never imports `gleam/dict` won't
+        // pay for `gleam_dict.c`. Unknown headers are ignored here —
+        // they're treated as user-supplied sidecars (`copy_c_sidecars`).
+        let mut extra_libs: Vec<&'static str> = Vec::new();
+        for (header_name, header_source, c_source_text) in crate::c::STDLIB_MODULES {
+            if !external_c_headers.iter().any(|h| h.as_str() == *header_name) {
+                continue;
+            }
+            let h_path = self.out.join(header_name);
+            let c_filename = header_name.trim_end_matches(".h");
+            let c_path = self.out.join(format!("{c_filename}.c"));
+            io.write(&h_path, header_source)?;
+            io.write(&c_path, c_source_text)?;
+            c_sources.push(c_path);
+            if crate::c::STDLIB_HEADERS_NEEDING_LIBM.contains(header_name) {
+                if !extra_libs.contains(&"m") {
+                    extra_libs.push("m");
+                }
             }
         }
 
@@ -439,7 +595,14 @@ where
         c_sources.push(entrypoint_path);
 
         // Invoke `cc` to compile and link.
-        invoke_c_compiler(&io, self.out, &c_sources, &self.config.name, self.subprocess_stdio)?;
+        invoke_c_compiler(
+            &io,
+            self.out,
+            &c_sources,
+            &self.config.name,
+            self.subprocess_stdio,
+            &extra_libs,
+        )?;
 
         Ok(())
     }
@@ -1025,6 +1188,7 @@ fn invoke_c_compiler<IO>(
     sources: &[Utf8PathBuf],
     package_name: &str,
     stdio: Stdio,
+    extra_libs: &[&str],
 ) -> Result<(), Error>
 where
     IO: CommandExecutor,
@@ -1050,6 +1214,9 @@ where
     args.push("-o".to_string());
     args.push(output_path.to_string());
     args.push("-lgc".to_string());
+    for lib in extra_libs {
+        args.push(format!("-l{lib}"));
+    }
 
     let command = Command {
         program: compiler.clone(),
@@ -1061,9 +1228,34 @@ where
 
     let status = io.exec(command)?;
     if status != 0 {
+        // The most common cause of a non-zero `cc` exit during a
+        // `--target c` build is a missing libgc — either the headers
+        // (compile-time `gc.h not found`) or the library (link-time
+        // `library 'gc' not found`). We don't have stderr captured
+        // here so we can't pinpoint the failure mode, but we can
+        // hand the user the most useful hint up front.
+        let libgc_prefix_set = std::env::var("GLEAM_LIBGC_PREFIX").is_ok();
+        let hint = if libgc_prefix_set {
+            format!(
+                "The C compiler `{compiler}` exited with a non-zero status.\n\
+                 \n\
+                 GLEAM_LIBGC_PREFIX is set; double-check that the prefix \
+                 contains both `include/gc.h` and `lib/libgc.{{a,so,dylib}}`."
+            )
+        } else {
+            format!(
+                "The C compiler `{compiler}` exited with a non-zero status.\n\
+                 \n\
+                 If the failure is about a missing `gc.h` or `-lgc`, install the \
+                 Boehm-Demers-Weiser GC and (if needed) point the build at it:\n\
+                 \n  - macOS:  brew install bdw-gc && \
+                 export GLEAM_LIBGC_PREFIX=\"$(brew --prefix bdw-gc)\"\n\
+                 \n  - Debian/Ubuntu:  sudo apt install libgc-dev"
+            )
+        };
         return Err(Error::ShellCommand {
             program: compiler,
-            reason: ShellCommandFailureReason::Unknown,
+            reason: ShellCommandFailureReason::ShellCommandError(hint),
         });
     }
     Ok(())

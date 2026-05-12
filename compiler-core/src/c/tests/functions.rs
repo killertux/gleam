@@ -99,3 +99,43 @@ pub fn three() -> Int { 3 }
 "
     );
 }
+
+#[test]
+fn generic_function_passthrough() {
+    assert_c!(
+        "pub fn id(x: a) -> a { x }
+
+pub fn use_int() -> Int { id(42) }
+
+pub fn use_string() -> String { id(\"hi\") }
+"
+    );
+}
+
+#[test]
+fn generic_function_calling_generic_function() {
+    // `outer` is generic; it calls `id` (also generic) at its own
+    // generic parameter type. Specialising `outer<Int>` should
+    // emit a body that calls `id<Int>` after substitution.
+    assert_c!(
+        "pub fn id(x: a) -> a { x }
+
+pub fn outer(x: a) -> a { id(x) }
+
+pub fn use_int() -> Int { outer(7) }
+"
+    );
+}
+
+#[test]
+fn generic_function_two_params() {
+    // Two type parameters. The body builds a tuple of `(a, b)`,
+    // exercising the substitution path inside compound-type
+    // construction.
+    assert_c!(
+        "pub fn pair(x: a, y: b) -> #(a, b) { #(x, y) }
+
+pub fn make() -> #(Int, String) { pair(1, \"hi\") }
+"
+    );
+}

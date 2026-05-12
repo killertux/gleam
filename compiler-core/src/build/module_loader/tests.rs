@@ -163,6 +163,54 @@ fn cache_present_with_codegen_when_required() {
 }
 
 #[test]
+fn cache_present_with_codegen_invalidated_for_c_target() {
+    // The C target performs cross-module / cross-package generic-function
+    // specialisation at codegen time and needs the typed function bodies
+    // live in memory — something `.cache_meta` does not currently carry.
+    // Confirm the loader forces a recompile when the C target needs codegen
+    // even though the cache claims codegen was already performed.
+    let name = "package".into();
+    let artefact = Utf8Path::new("/artefact");
+    let fs = InMemoryFileSystem::new();
+    let warnings = WarningEmitter::null();
+    let incomplete_modules = HashSet::new();
+    let mut loader = make_loader(&warnings, &name, &fs, artefact, &incomplete_modules);
+    loader.codegen = CodegenRequired::Yes;
+    loader.target = Target::C;
+
+    write_src(&fs, TEST_SOURCE_1, "/src/main.gleam", 0);
+    write_cache(&fs, TEST_SOURCE_1, "/artefact/main.cache_meta", 1, true);
+
+    let file = GleamFile::new("/src".into(), "/src/main.gleam".into());
+    let result = loader.load(file).unwrap();
+
+    assert!(result.is_new());
+}
+
+#[test]
+fn cache_present_without_codegen_when_not_required_for_c_target() {
+    // Sanity check: when codegen is *not* required (e.g. a check-only run
+    // or a non-leaf dep load) the C target still benefits from the cache.
+    // The typed-body restriction only kicks in when we're going to emit code.
+    let name = "package".into();
+    let artefact = Utf8Path::new("/artefact");
+    let fs = InMemoryFileSystem::new();
+    let warnings = WarningEmitter::null();
+    let incomplete_modules = HashSet::new();
+    let mut loader = make_loader(&warnings, &name, &fs, artefact, &incomplete_modules);
+    loader.codegen = CodegenRequired::No;
+    loader.target = Target::C;
+
+    write_src(&fs, TEST_SOURCE_1, "/src/main.gleam", 0);
+    write_cache(&fs, TEST_SOURCE_1, "/artefact/main.cache_meta", 1, true);
+
+    let file = GleamFile::new("/src".into(), "/src/main.gleam".into());
+    let result = loader.load(file).unwrap();
+
+    assert!(result.is_cached());
+}
+
+#[test]
 fn cache_present_without_codegen_when_not_required() {
     let name = "package".into();
     let artefact = Utf8Path::new("/artefact");
